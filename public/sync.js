@@ -27,7 +27,7 @@
 (function (root) {
   'use strict';
 
-  const SDK = root.SOW_FIREBASE_SDK_VERSION || '12.17.1';
+  const SDK = root.SOW_FIREBASE_SDK_VERSION || '13.5.1';
   const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
   const S = {

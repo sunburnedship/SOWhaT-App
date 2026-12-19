@@ -11,9 +11,9 @@
    ===================================================================== */
 
 window.SOW_FIREBASE = {
-  apiKey:            "PASTE_YOUR_API_KEY",
-  authDomain:        "PASTE_YOUR_PROJECT_ID.firebaseapp.com",
-  databaseURL:       "https://PASTE_YOUR_PROJECT_ID-default-rtdb.firebaseio.com",
-  projectId:         "PASTE_YOUR_PROJECT_ID",
-  appId:             "PASTE_YOUR_APP_ID"
+  apiKey:            "AIzaSyCfVWF_buYPI8sFrKtyQ8Rv0G6MJ_iO8DA",
+  authDomain:        "so-what-a1cf0.firebaseapp.com",
+  databaseURL:       "https://so-what-a1cf0-default-rtdb.firebaseio.com",
+  projectId:         "so-what-a1cf0",
+  appId:             "1:629242962692:web:241c1bcd49bf42119b2651"
 };
