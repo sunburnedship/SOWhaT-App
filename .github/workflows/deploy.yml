@@ -1,0 +1,55 @@
+# Tests every pull request. Deploys to Firebase when main changes.
+# The deploy steps do nothing until you add the repo secret
+# FIREBASE_SERVICE_ACCOUNT (see README, "Optional: deploy on merge").
+name: Test and deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm install --no-audit --no-fund
+      - name: Engine tests (SO-WhaT math)
+        run: npm test
+      - name: Security rules tests (Realtime Database emulator)
+        run: npm run test:rules
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      HAS_SECRET: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip when no Firebase secret is set
+        if: env.HAS_SECRET != 'true'
+        run: echo "FIREBASE_SERVICE_ACCOUNT secret not set, so nothing was deployed."
+      - name: Deploy database rules
+        if: env.HAS_SECRET == 'true'
+        env:
+          SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$SA_JSON" > "$RUNNER_TEMP/sa.json"
+          GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json" npx --yes firebase-tools@14 deploy --only database --non-interactive
+          rm -f "$RUNNER_TEMP/sa.json"
+      - name: Deploy site
+        if: env.HAS_SECRET == 'true'
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          channelId: live
