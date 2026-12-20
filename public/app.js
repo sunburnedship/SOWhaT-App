@@ -236,8 +236,8 @@
           </div>`).join('')}
         </div></section>` : ''}
       <footer class="site-foot">
-        <p><b>SO-WhaT</b> is a free, independent tool for structured team decision analysis, for classrooms and teams.</p>
-        <p>No accounts, passwords or payments. You only type a display name, and your team's work is shared only with people who have your session code.</p>
+        <p><b>SO-WhaT</b> is an independent tool for structured team decision analysis, for classrooms and teams.</p>
+        <p>No accounts or passwords. You only type a display name, and your team's work is shared only with people who have your session code.</p>
         <p><a href="about.html">About and privacy</a></p>
       </footer>
     </main>`;
