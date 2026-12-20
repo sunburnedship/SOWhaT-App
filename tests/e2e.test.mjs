@@ -39,7 +39,6 @@ async function person(name, theme) {
       const f = r.request().url().match(/(firebase-[a-z]+\.js)$/)[1];
       r.fulfill({ contentType: 'application/javascript', body: readFileSync(path.join(LIBS, 'node_modules/firebase', f)) });
     });
-    await page.route(/cdnjs\.cloudflare\.com\/.*jspdf/, r => r.fulfill({ contentType: 'application/javascript', body: readFileSync(path.join(LIBS, 'node_modules/jspdf/dist/jspdf.umd.min.js')) }));
     await page.route(/fonts\.(googleapis|gstatic)\.com/, r => r.fulfill({ contentType: 'text/css', body: '' }));
   }
   return { name, ctx, page };

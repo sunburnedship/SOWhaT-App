@@ -235,6 +235,11 @@
             <button type="button" class="icon-btn forget" data-act="forget" data-code="${esc(r.code)}" aria-label="Remove from this list" title="Remove from this list">${icon('i-x')}</button>
           </div>`).join('')}
         </div></section>` : ''}
+      <footer class="site-foot">
+        <p><b>SO-WhaT</b> is a free teaching tool for team decision analysis, made for courses in the Technological Entrepreneurship and Management (TEM) program at Arizona State University.</p>
+        <p>No accounts, passwords or payments. You only type a display name, and your team's work is shared only with people who have your session code.</p>
+        <p><a href="about.html">About and privacy</a></p>
+      </footer>
     </main>`;
   }
 

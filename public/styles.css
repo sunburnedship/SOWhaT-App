@@ -223,6 +223,9 @@ textarea.input { height: auto; min-height: 76px; padding: 10px 14px; resize: ver
 .option-row { display: flex; align-items: center; gap: 8px; }
 .option-row .letter { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand-ink); font-weight: 800; font-size: 13px; flex-shrink: 0; }
 .recent { margin-top: 40px; }
+.site-foot { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--text-2); font-size: 13px; line-height: 1.6; }
+.site-foot p { margin: 0 0 6px; }
+.site-foot a { color: var(--brand); font-weight: 600; }
 .recent h3 { font-size: 14px; font-weight: 700; color: var(--text-2); margin-bottom: 10px; text-transform: uppercase; letter-spacing: .06em; font-size: 12px; }
 .recent-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 .recent-item { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); cursor: pointer; text-align: left; transition: border-color .15s, transform .15s, box-shadow .15s; }
