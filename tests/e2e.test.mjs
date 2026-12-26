@@ -2,8 +2,9 @@
 // against the Firebase emulators. Run: npm run test:e2e  (needs Playwright + Chrome)
 //
 // Env: E2E_SHOTS=<dir> saves screenshots of every screen.
-//      E2E_LIBS=<dir with node_modules> serves the Firebase SDK and jsPDF locally
-//      instead of from the CDNs (for sandboxes without internet).
+//      E2E_LIBS=<dir with node_modules> serves the Firebase SDK locally
+//      instead of from the CDN (for sandboxes without internet). If jsqr and
+//      pngjs are installed there too, the QR code is decoded from the screen.
 import { createRequire } from 'node:module';
 import { readFileSync, mkdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
@@ -28,8 +29,10 @@ let passed = 0;
 const ok = m => { passed++; console.log('  ok  ' + m); };
 function assert(c, m) { if (!c) throw new Error('Assertion failed: ' + m); }
 
-async function person(name, theme) {
-  const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 }, acceptDownloads: true, colorScheme: theme || 'light' });
+const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true,
+  userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' };
+async function person(name, theme, device) {
+  const ctx = await browser.newContext(Object.assign({ viewport: { width: 1360, height: 900 }, acceptDownloads: true, colorScheme: theme || 'light' }, device || {}));
   const page = await ctx.newPage();
   page.on('console', m => { if (m.type() === 'warning' || m.type() === 'error') console.log(`  [${name}] console: ${m.text()}`); });
   page.on('pageerror', e => { console.log(`  [${name}] page error: ${e.message}`); errors.push(e.message); });
@@ -49,7 +52,23 @@ const phaseIs = (p, label) => p.page.waitForSelector(`.st.active >> text=${label
 
 const lead = await person('lead');
 const amy = await person('amy', 'dark');
-const bob = await person('bob');
+const bob = await person('bob', 'light', PHONE); // Bob is on a phone
+
+// Read a QR code off the screen the way a phone camera would (needs jsqr + pngjs).
+async function scanQr(p, selector) {
+  let jsQR, PNG;
+  try { const r = createRequire(path.join(LIBS || process.cwd(), 'node_modules', 'x.js')); jsQR = r('jsqr'); ({ PNG } = r('pngjs')); }
+  catch { return null; }
+  // the page re-renders as people join, so take the picture by position
+  let buf;
+  for (let i = 0; i < 5 && !buf; i++) {
+    const box = await p.page.locator(selector).boundingBox();
+    try { buf = await p.page.screenshot({ clip: box }); } catch { await p.page.waitForTimeout(200); }
+  }
+  const png = PNG.sync.read(buf);
+  const hit = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
+  return hit ? hit.data : '';
+}
 
 try {
   // ---------------------------------------------------------------- create
@@ -71,16 +90,45 @@ try {
   assert((await amy.page.inputValue('#j-code')) === code, 'invite link fills the code');
   await amy.page.fill('#j-name', 'Amy Ortiz');
   await amy.page.click('#join-form button[type=submit]');
-  await bob.page.goto(BASE + '/');
-  await bob.page.click('[data-tab=join]');
-  await bob.page.fill('#j-code', code.toLowerCase());
+  // Bob scans the QR code on the lead's screen with his phone
+  const scanned = await scanQr(lead, '.qr-box svg.qr');
+  if (scanned !== null) {
+    assert(scanned === BASE + '/#join=' + code, 'QR code opens the invite link, got ' + scanned);
+    await bob.page.goto(scanned);
+    await bob.page.waitForSelector('#j-name');
+    assert((await bob.page.inputValue('#j-code')) === code, 'QR link fills the code on the phone');
+    // invited on a phone: the join form comes first, above the fold
+    const top = await bob.page.locator('#join-form').boundingBox();
+    assert(top && top.y < 400, 'join form is near the top on a phone, y=' + (top && top.y));
+    await shot(bob, '01b-phone-invited');
+  } else {
+    console.log('  (jsqr/pngjs not installed: skipping the QR decode, joining by code)');
+    await bob.page.goto(BASE + '/');
+    await bob.page.tap('[data-tab=join]');
+    await bob.page.fill('#j-code', code.toLowerCase());
+  }
   await bob.page.fill('#j-name', 'Bob Lee');
-  await bob.page.click('#join-form button[type=submit]');
+  await bob.page.tap('#join-form button[type=submit]');
   await lead.page.waitForFunction(() => document.querySelectorAll('.members .member').length === 3);
   await amy.page.waitForSelector('.big-code');
-  ok('two teammates join, one by invite link and one by code');
+  await bob.page.waitForSelector('.big-code');
+  ok(scanned !== null ? 'two teammates join, one by invite link and one by scanning the QR code on a phone' : 'two teammates join, one by invite link and one by code');
+
+  // the code chip opens a full-size invite with the same QR code, in any phase
+  await lead.page.click('.topbar [data-act=invite]');
+  await lead.page.waitForSelector('.invite-modal .qr');
+  if (scanned !== null) assert((await scanQr(lead, '.qr-frame')) === BASE + '/#join=' + code, 'large QR scans too');
+  await lead.page.waitForTimeout(300); // let the dialog finish animating in
+  await shot(lead, '02b-invite-dialog');
+  await lead.page.keyboard.press('Escape');
+  await lead.page.waitForSelector('.invite-modal', { state: 'detached' });
+  ok('the large invite QR opens from the code chip and closes with Escape');
+  // the lobby fits a phone screen without sideways scrolling
+  const overflow = await bob.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  assert(overflow <= 0, 'no horizontal scroll on a phone, overflow ' + overflow);
   await shot(lead, '02-lobby-lead');
   await shot(amy, '03-lobby-member-dark');
+  await shot(bob, '03b-phone-lobby');
 
   // ---------------------------------------------------------------- identify
   await lead.page.click('[data-act=start]');
@@ -150,12 +198,17 @@ try {
   const plan = { lead: [3, 2, 2, 1, 3, 2, 1, 1], amy: [2, 3, 3, 2, 2, 3, 2, 2], bob: [3, 3, 1, 2, 3, 1, 2, 3] };
   for (const p of [lead, amy, bob]) {
     await p.page.waitForFunction(() => document.querySelectorAll('.srow').length === 8);
-    const first = p.page.locator('.srow').first().locator('.seg button').first();
-    await first.focus();
-    for (const v of plan[p.name]) await p.page.keyboard.press(String(v));
+    if (p === bob) { // on the phone: tap each score
+      for (const [i, v] of plan.bob.entries()) await p.page.locator('.srow').nth(i).locator('.seg button').nth(v).tap();
+    } else {
+      const first = p.page.locator('.srow').first().locator('.seg button').first();
+      await first.focus();
+      for (const v of plan[p.name]) await p.page.keyboard.press(String(v));
+    }
     await p.page.waitForFunction(() => document.querySelectorAll('.srow.done').length === 8);
   }
-  ok('everyone scores 8 items with the 0–3 keys');
+  ok('everyone scores 8 items, with the 0–3 keys on a computer and by tapping on a phone');
+  await shot(bob, '09b-phone-score');
   await shot(amy, '09-score-dark');
   // blind: a member's page holds only their own scores
   const amyRowsPressed = await amy.page.locator('.seg button[aria-pressed=true]').count();
