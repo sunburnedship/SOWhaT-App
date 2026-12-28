@@ -64,6 +64,27 @@
     try { await navigator.clipboard.writeText(text); toast(okMsg); }
     catch (e) { toast(text, { ms: 8000 }); }
   }
+  const canShare = () => typeof navigator.share === 'function' && matchMedia('(pointer: coarse)').matches;
+  async function shareInvite() {
+    const url = inviteLink(state.code);
+    try { await navigator.share({ title: 'Join my SO-WhaT session', text: `Join “${state.meta.title}” on SO-WhaT with code ${state.code}`, url }); }
+    catch (e) { if (e && e.name !== 'AbortError') copy(url, 'Invite link copied'); }
+  }
+  // QR code as crisp SVG: dark modules on white with a 4-module quiet zone,
+  // so phone cameras read it in light and dark themes alike.
+  const qrCache = {};
+  function qrSvg(text, label) {
+    if (typeof qrcode !== 'function') return '';
+    if (!qrCache[text]) {
+      const q = qrcode(0, 'M'); q.addData(text); q.make();
+      const n = q.getModuleCount(), pad = 4, size = n + pad * 2;
+      let d = '';
+      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + pad} ${r + pad}h1v1h-1z`;
+      qrCache[text] = { size, d };
+    }
+    const { size, d } = qrCache[text];
+    return `<svg class="qr" viewBox="0 0 ${size} ${size}" role="img" aria-label="${esc(label || 'QR code')}" shape-rendering="crispEdges"><rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+  }
 
   // ================================================================ toasts + modal
   function toast(msg, opts) {
@@ -111,6 +132,46 @@
       document.addEventListener('keydown', onKey, true);
       root.querySelector('[data-r="1"]').focus();
     });
+  }
+
+  // Full-size invite: QR big enough to scan from across a room, plus code and link.
+  function inviteDialog() {
+    const root = $('#modal-root');
+    const prev = document.activeElement;
+    const url = inviteLink(state.code);
+    root.innerHTML = `
+      <div class="modal-backdrop" role="presentation">
+        <div class="modal invite-modal" role="dialog" aria-modal="true" aria-labelledby="inv-t">
+          <button type="button" class="icon-btn modal-x" data-inv="close" aria-label="Close">${icon('i-x')}</button>
+          <h3 id="inv-t">Join “${esc(state.meta.title)}”</h3>
+          <p>Scan with a phone camera, or go to the link and enter the code.</p>
+          <div class="qr-frame">${qrSvg(url, 'QR code that opens the invite link for session ' + state.code)}</div>
+          <div class="big-code" aria-label="Session code ${esc(state.code.split('').join(' '))}">${esc(state.code)}</div>
+          <div class="link">${esc(url)}</div>
+          <div class="acts">
+            ${canShare() ? `<button type="button" class="btn btn-secondary" data-inv="share">${icon('i-share')} Share</button>` : ''}
+            <button type="button" class="btn btn-secondary" data-inv="copy">${icon('i-link')} Copy link</button>
+            <button type="button" class="btn btn-primary" data-inv="close">Done</button>
+          </div>
+        </div>
+      </div>`;
+    const close = () => { root.innerHTML = ''; document.removeEventListener('keydown', onKey, true); if (prev && prev.focus) prev.focus(); };
+    const onKey = e => {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      if (e.key === 'Tab') {
+        const f = [...root.querySelectorAll('button')]; const i = f.indexOf(document.activeElement);
+        e.preventDefault(); f[(i + (e.shiftKey ? f.length - 1 : 1)) % f.length].focus();
+      }
+    };
+    root.querySelector('.modal-backdrop').addEventListener('click', e => { if (e.target.classList.contains('modal-backdrop')) close(); });
+    root.querySelectorAll('[data-inv]').forEach(b => b.addEventListener('click', () => {
+      const a = b.dataset.inv;
+      if (a === 'close') close();
+      else if (a === 'copy') copy(url, 'Invite link copied');
+      else if (a === 'share') shareInvite();
+    }));
+    document.addEventListener('keydown', onKey, true);
+    root.querySelector('.acts [data-inv="close"]').focus();
   }
 
   // ================================================================ theme
@@ -206,7 +267,7 @@
     const tab = state.pendingJoin ? 'join' : state.homeTab;
     const recent = lsGet(LS.recent, []);
     return `<main class="page narrow">
-      <section class="home-hero">
+      <section class="home-hero${state.pendingJoin ? ' invited' : ''}">
         <div>
           <span class="eyebrow">${icon('i-sparkle')} Team decision analysis</span>
           <h1>Decide together, <span class="grad">without the loudest voice winning.</span></h1>
@@ -265,7 +326,7 @@
         ${state.createOptions.length < 10 ? `<button type="button" class="btn btn-ghost btn-sm" data-act="opt-add" style="margin-top:8px;align-self:flex-start">${icon('i-plus')} Add option</button>` : ''}
       </div>` : ''}
       <div class="field"><label for="c-name">Your name</label>
-        <input class="input" id="c-name" data-keep="c-name" maxlength="40" placeholder="How the team will see you" value="${esc(name)}"></div>
+        <input class="input" id="c-name" data-keep="c-name" maxlength="40" autocomplete="nickname" enterkeyhint="go" placeholder="How the team will see you" value="${esc(name)}"></div>
       <button type="submit" class="btn btn-primary btn-lg btn-block" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Creating…' : 'Create session'} ${icon('i-arrow-right')}</button>
     </form>`;
   }
@@ -274,9 +335,9 @@
     return `<form id="join-form" novalidate>
       ${state.pendingJoin ? `<p class="muted" style="margin:-4px 0 16px">You’ve been invited. Add your name to join.</p>` : ''}
       <div class="field"><label for="j-code">Session code</label>
-        <input class="input code-input" id="j-code" data-keep="j-code" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123" value="${esc(state.pendingJoin || '')}" ${state.pendingJoin ? '' : 'data-autofocus'}></div>
+        <input class="input code-input" id="j-code" data-keep="j-code" maxlength="6" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" enterkeyhint="next" placeholder="ABC123" value="${esc(state.pendingJoin || '')}" ${state.pendingJoin ? '' : 'data-autofocus'}></div>
       <div class="field"><label for="j-name">Your name</label>
-        <input class="input" id="j-name" data-keep="j-name" maxlength="40" placeholder="How the team will see you" value="${esc(name)}" ${state.pendingJoin ? 'data-autofocus' : ''}></div>
+        <input class="input" id="j-name" data-keep="j-name" maxlength="40" autocomplete="nickname" enterkeyhint="go" placeholder="How the team will see you" value="${esc(name)}" ${state.pendingJoin ? 'data-autofocus' : ''}></div>
       <button type="submit" class="btn btn-primary btn-lg btn-block" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Joining…' : 'Join team'} ${icon('i-arrow-right')}</button>
     </form>`;
   }
@@ -303,7 +364,7 @@
       <button type="button" class="brand" data-act="leave" aria-label="Leave session and go home"><span class="brand-mark">SO</span><span class="hide-sm">SO-WhaT</span></button>
       <div class="session-chip">
         <span class="title" title="${esc(state.meta.title)}">${esc(state.meta.title)}</span>
-        <button type="button" class="code-chip" data-act="copy-link" title="Copy invite link">${esc(state.code)} ${icon('i-link')}</button>
+        <button type="button" class="code-chip" data-act="invite" title="Invite people: QR code and link" aria-label="Invite people to session ${esc(state.code)}">${esc(state.code)} ${icon('i-qr')}</button>
       </div>
       <div class="spacer"></div>
       ${connBadge()}
@@ -380,12 +441,22 @@
         : 'You’re in. The lead will start the session when everyone has joined.', acts)}
       <div class="lobby-grid">
         <div class="card invite">
-          <div><div class="label">Session code</div><div class="big-code" aria-label="Session code ${esc(state.code.split('').join(' '))}">${esc(state.code)}</div></div>
-          ${state.meta.question ? `<div><div class="label">Question</div><p style="font-size:17px;font-weight:600;margin-top:4px">${esc(state.meta.question)}</p></div>` : ''}
-          ${isComp() ? `<div><div class="label">Options</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${options().map(o => `<span class="badge brand">${esc(o.name)}</span>`).join('')}</div></div>` : ''}
+          <div class="invite-top">
+            <div class="invite-info">
+              <div><div class="label">Session code</div><div class="big-code" aria-label="Session code ${esc(state.code.split('').join(' '))}">${esc(state.code)}</div></div>
+              ${state.meta.question ? `<div><div class="label">Question</div><p class="invite-q">${esc(state.meta.question)}</p></div>` : ''}
+              ${isComp() ? `<div><div class="label">Options</div><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${options().map(o => `<span class="badge brand">${esc(o.name)}</span>`).join('')}</div></div>` : ''}
+            </div>
+            <button type="button" class="qr-box" data-act="invite" title="Show a larger QR code" aria-label="Show a larger QR code for teammates to scan">
+              ${qrSvg(inviteLink(state.code), 'QR code that opens the invite link for session ' + state.code)}
+              <span>${icon('i-expand')} Scan to join</span>
+            </button>
+          </div>
           <div class="row">
-            <button type="button" class="btn btn-primary" data-act="copy-link">${icon('i-link')} Copy invite link</button>
+            ${canShare() ? `<button type="button" class="btn btn-primary" data-act="share">${icon('i-share')} Share invite</button>` : ''}
+            <button type="button" class="btn ${canShare() ? 'btn-secondary' : 'btn-primary'}" data-act="copy-link">${icon('i-link')} Copy invite link</button>
             <button type="button" class="btn btn-secondary" data-act="copy-code">${icon('i-copy')} Copy code</button>
+            <button type="button" class="btn btn-secondary" data-act="invite">${icon('i-qr')} Show QR for the room</button>
           </div>
           <div class="link">${esc(inviteLink(state.code))}</div>
         </div>
@@ -492,7 +563,7 @@
     return `<main class="page">${stepper()}
       ${guide('i-target', submitted ? 'Scores submitted' : 'Score each factor on your own',
         submitted ? (isComp() && nextOpt ? `Nice. Now score “${esc(nextOpt.name)}”.` : 'Waiting for the rest of the team. You can still change your mind until the lead reveals results.')
-                  : 'How much does each factor matter to this decision? Nobody sees your scores until results are revealed. Tip: press <span class="kbd">0</span>–<span class="kbd">3</span> to score and jump to the next one.', acts)}
+                  : 'How much does each factor matter to this decision? Nobody sees your scores until results are revealed.<span class="kbd-tip"> Tip: press <span class="kbd">0</span>–<span class="kbd">3</span> to score and jump to the next one.</span>', acts)}
       <div class="work"><div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px">
           ${optTabs(o => { const ok = m.submitted && m.submitted[o.id]; return `<span class="mini ${ok ? 'ok' : ''}">${ok ? '✓' : ((m.scored && m.scored[o.id]) || 0) + '/' + itemsFor(o.id).length}</span>`; }) || '<span></span>'}
@@ -833,6 +904,8 @@
       case 'forget': e.stopPropagation(); forgetRecent(t.dataset.code); render(); break;
       case 'leave': leave(); break;
       case 'copy-link': copy(inviteLink(state.code), 'Invite link copied'); break;
+      case 'invite': inviteDialog(); break;
+      case 'share': shareInvite(); break;
       case 'copy-code': copy(state.code, 'Code copied'); break;
       case 'kick': {
         const m = state.members[t.dataset.uid];
