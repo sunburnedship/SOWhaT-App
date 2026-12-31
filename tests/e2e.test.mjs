@@ -245,7 +245,13 @@ try {
   const pdfBuf = readFileSync(await pdfDl.path());
   assert(pdfBuf.slice(0, 4).toString() === '%PDF' && pdfBuf.length > 20000, 'PDF generated');
   if (SHOTS) { const fs = await import('node:fs'); fs.copyFileSync(await pdfDl.path(), path.join(SHOTS, 'report.pdf')); fs.copyFileSync(await csvDl.path(), path.join(SHOTS, 'export.csv')); }
-  ok('PDF and CSV download');
+  const [pptDl] = await Promise.all([lead.page.waitForEvent('download', { timeout: 30000 }), lead.page.click('[data-act=pptx]')]);
+  const pptBuf = readFileSync(await pptDl.path());
+  const slides = new Set((pptBuf.toString('latin1').match(/ppt\/slides\/slide\d+\.xml/g) || []));
+  assert(pptBuf.slice(0, 2).toString() === 'PK' && slides.size >= 5, 'PowerPoint deck with at least 5 slides, got ' + slides.size);
+  assert(pptDl.suggestedFilename().endsWith('.pptx'), 'pptx file name');
+  if (SHOTS) (await import('node:fs')).copyFileSync(await pptDl.path(), path.join(SHOTS, 'report.pptx'));
+  ok(`PDF, PowerPoint (${slides.size} slides) and CSV download`);
 
   // ---------------------------------------------------------------- reload resumes
   await bob.page.reload();
@@ -312,6 +318,21 @@ try {
   await shot(amy, '15-results-comparative-dark');
   await amy.page.setViewportSize({ width: 390, height: 844 });
   await shot(amy, '16-results-mobile');
+
+  // ---------------------------------------------------------------- run another analysis with the same team
+  await lead.page.click('[data-act=rerun]');
+  await lead.page.waitForSelector('.follow-note');
+  await lead.page.fill('#c-title', 'Launch the Mark II in Q4 instead');
+  await lead.page.click('#create-form button[type=submit]');
+  await lead.page.waitForFunction(c => { const b = document.querySelector('.big-code'); return b && b.textContent.trim() !== c; }, code2);
+  const code3 = (await lead.page.textContent('.big-code')).trim();
+  await amy.page.waitForSelector('.next-card >> text=' + code3);
+  await shot(amy, '12b-next-analysis-dark');
+  await amy.page.click('[data-act=follow-next]');
+  await lead.page.waitForFunction(() => document.querySelectorAll('.members .member').length === 2);
+  assert((await amy.page.textContent('.big-code')).trim() === code3, 'Amy is in the new session');
+  ok('lead starts a new analysis and the teammate joins it with one tap');
+
 
   assert(errors.length === 0, 'no page errors: ' + errors.join('; '));
   ok('no JavaScript errors in any browser');

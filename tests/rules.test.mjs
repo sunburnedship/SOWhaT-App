@@ -140,6 +140,16 @@ await test('presence: each person sets only their own flag', async () => {
   await assertFails(set(ref(amy, S('presence/amy')), 'online'));
   await assertSucceeds(get(ref(amy, S('presence'))));
 });
+await test('only the lead can point the session at a follow-up analysis', async () => {
+  const next = { code: 'XYZ789', title: 'Round two', at: 9 };
+  await assertFails(update(ref(amy, S('meta')), { next }));
+  await assertFails(update(ref(lead, S('meta')), { next: { ...next, code: 'bad' } }));
+  await assertFails(update(ref(lead, S('meta')), { next: { ...next, code: CODE } }));
+  await assertFails(update(ref(lead, S('meta')), { next: { ...next, extra: 1 } }));
+  await assertSucceeds(update(ref(lead, S('meta')), { next }));
+  const snap = await get(ref(amy, S('meta/next/code')));
+  if (snap.val() !== 'XYZ789') throw new Error('member cannot read the follow-up code');
+});
 await test('only the lead can delete the session', async () => {
   await assertFails(remove(ref(amy, S())));
   await assertSucceeds(remove(ref(lead, S())));
