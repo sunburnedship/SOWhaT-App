@@ -13,9 +13,23 @@
    members/{uid}        { name, joinedAt, identifyDone, itemCount,
                           scored{optId:n}, submitted{optId:bool} }
    presence/{uid}       true while the tab is open (removed on disconnect)
+   left/{uid}           server time when they last went offline. If the lead has
+                        been gone a minute, a teammate may take over.
    items/{author}/{id}  { optionId, category S|W|O|T, text, authorName,
                           createdAt, editedAt }
    scores/{uid}/{item}  0..3
+
+   meta/class           { code, name, team } when the session belongs to a class
+
+   Classes (optional instructor view)
+   classes/{CODE}/meta          { name, mode, title, question, options, createdAt }
+   classes/{CODE}/owners/{uid}  proof of the private instructor key (classKeys)
+   classes/{CODE}/teams/{SESSION}  progress and AVERAGED results, written by the
+                        team's lead. Individual scores are never copied here.
+
+   expiry/sessions|classes/days/{dN}: N          days (since 1970) that have data
+   expiry/sessions|classes/codes/{dN}/{CODE}     what was created that day; readable
+                        only once it is over 90 days old, so it can be deleted
 
    Privacy is enforced by the rules, not just hidden by the page:
      - during Identify each person can read only their own items
@@ -97,15 +111,18 @@
   // ------------------------------------------------------------------ helpers
   const P = (...parts) => ['sessions', S.code].concat(parts).join('/');
   const ref = (...parts) => S.fb.ref(S.db, P(...parts));
+  const at = path => S.fb.ref(S.db, path);
+  const rootUpdate = paths => S.fb.update(S.fb.ref(S.db), paths);
   const now = () => Date.now();
   const cleanCode = c => String(c || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   const validCode = c => /^[A-HJKMNP-Z2-9]{6}$/.test(c);
 
-  function genCode() {
+  function genCode(len) {
+    len = len || 6;
     let s = '';
-    const buf = new Uint32Array(6);
+    const buf = new Uint32Array(len);
     (root.crypto || {}).getRandomValues ? root.crypto.getRandomValues(buf) : buf.forEach((_, i) => { buf[i] = Math.random() * 1e9; });
-    for (let i = 0; i < 6; i++) s += CODE_CHARS[buf[i] % CODE_CHARS.length];
+    for (let i = 0; i < len; i++) s += CODE_CHARS[buf[i] % CODE_CHARS.length];
     return s;
   }
   function optId(i) { return 'opt' + i + '_' + Math.random().toString(36).slice(2, 7); }
@@ -118,7 +135,7 @@
   }
 
   // ------------------------------------------------------------------ create / join
-  async function createSession({ title, question, mode, options, leadName }) {
+  async function createSession({ title, question, mode, options, leadName, cls }) {
     const opts = {};
     if (mode === 'comparative') options.forEach((name, i) => { opts[optId(i)] = { name, order: i }; });
     else opts.main = { name: 'Main', order: 0 };
@@ -128,10 +145,13 @@
       if (await getMeta(code)) continue;
       S.code = code;
       const t = now();
-      await S.fb.set(ref('meta'), {
+      const meta = {
         title, question: question || '', mode, options: opts,
         leadUid: S.uid, leadName, phase: 'lobby', createdAt: t, updatedAt: t
-      });
+      };
+      if (cls) meta.class = cls;
+      await S.fb.set(ref('meta'), meta);
+      markExpiry('sessions', code, t);
       await S.fb.set(ref('members', S.uid), { name: leadName, joinedAt: t });
       return code;
     }
@@ -176,7 +196,8 @@
   // ------------------------------------------------------------------ live data
   /**
    * handlers: { meta(meta|null), members(obj), presence(obj),
-   *             items(arr), scores(arr), removed(), error(err) }
+   *             left(obj), items(arr), scores(arr, 'none'|'mine'|'all'),
+   *             removed(), error(err) }
    */
   function watch(handlers) {
     unwatch();
@@ -190,14 +211,27 @@
     }, W.unsubs);
     on(ref('members'), snap => handlers.members(snap.val() || {}), W.unsubs);
     on(ref('members', S.uid), snap => { if (!snap.exists() && handlers.removed) handlers.removed(); }, W.unsubs);
-    on(ref('presence'), snap => handlers.presence(snap.val() || {}), W.unsubs);
+    const pres = ref('presence', S.uid), left = ref('left', S.uid);
+    on(ref('presence'), snap => {
+      const v = snap.val() || {};
+      handlers.presence(v);
+      // Closing a second tab clears the flag for this one too, so put it back.
+      if (!v[S.uid] && W.announced) setTimeout(() => { if (S.watch === W && S.status === 'live') announce(); }, 1500);
+    }, W.unsubs);
+    on(ref('left'), snap => handlers.left(snap.val() || {}), W.unsubs);
 
     // presence: true while connected, cleared by the server when the tab goes away
-    const pres = ref('presence', S.uid);
-    on(S.fb.ref(S.db, '.info/connected'), snap => {
-      if (!snap.val()) return;
-      S.fb.onDisconnect(pres).remove().then(() => S.fb.set(pres, true)).catch(() => {});
-    }, W.unsubs);
+    const announce = async () => {
+      try {
+        await S.fb.onDisconnect(pres).remove();
+        await S.fb.onDisconnect(left).set(S.fb.serverTimestamp());
+        if (S.watch !== W) return;
+        await S.fb.set(pres, true);
+        await S.fb.remove(left);
+        W.announced = true;
+      } catch (e) { /* removed from the session, or offline */ }
+    };
+    on(S.fb.ref(S.db, '.info/connected'), snap => { if (snap.val()) announce(); }, W.unsubs);
   }
 
   function repoint(phase, handlers) {
@@ -219,11 +253,11 @@
       W.phaseUnsubs.push(S.fb.onValue(ref('items'), snap => handlers.items(flattenItems(snap.val() || {})), quiet));
     }
 
-    if (scoresScope === 'none') handlers.scores([]);
+    if (scoresScope === 'none') handlers.scores([], 'none');
     else if (scoresScope === 'mine') {
-      W.phaseUnsubs.push(S.fb.onValue(ref('scores', S.uid), snap => handlers.scores(flattenScores({ [S.uid]: snap.val() || {} })), quiet));
+      W.phaseUnsubs.push(S.fb.onValue(ref('scores', S.uid), snap => handlers.scores(flattenScores({ [S.uid]: snap.val() || {} }), 'mine'), quiet));
     } else {
-      W.phaseUnsubs.push(S.fb.onValue(ref('scores'), snap => handlers.scores(flattenScores(snap.val() || {})), quiet));
+      W.phaseUnsubs.push(S.fb.onValue(ref('scores'), snap => handlers.scores(flattenScores(snap.val() || {}), 'all'), quiet));
     }
   }
 
@@ -254,10 +288,11 @@
   async function leave() {
     // Detach first and synchronously, so a session joined right afterwards is never affected.
     const pres = (S.code && S.uid) ? ref('presence', S.uid) : null;
+    const left = pres && ref('left', S.uid);
     unwatch();
     S.code = null;
     if (pres) {
-      try { await S.fb.onDisconnect(pres).cancel(); await S.fb.remove(pres); } catch (e) { /* session may be gone */ }
+      try { await S.fb.onDisconnect(pres).cancel(); await S.fb.onDisconnect(left).cancel(); await S.fb.remove(pres); await S.fb.set(left, S.fb.serverTimestamp()); } catch (e) { /* session may be gone */ }
     }
   }
 
@@ -277,11 +312,85 @@
   // Point a finished session at the team's next one, so teammates can follow with one tap.
   const linkNext = (fromCode, next) => S.fb.update(S.fb.ref(S.db, 'sessions/' + fromCode + '/meta'), { next: { code: next.code, title: next.title, at: now() }, updatedAt: now() });
   async function deleteSession() {
-    const code = S.code;
+    const code = S.code, createdAt = (await getMeta(code) || {}).createdAt;
     unwatch();
-    try { await S.fb.onDisconnect(ref('presence', S.uid)).cancel(); } catch (e) { /* ignore */ }
+    try { await S.fb.onDisconnect(ref('presence', S.uid)).cancel(); await S.fb.onDisconnect(ref('left', S.uid)).cancel(); } catch (e) { /* ignore */ }
     S.code = null;
-    await S.fb.remove(S.fb.ref(S.db, 'sessions/' + code));
+    await rootUpdate(erase('sessions', code, createdAt));
+  }
+
+  // Hand the lead role to a member, or (uid = me) take it over once the lead
+  // has been offline for a minute. The rules check both cases.
+  const setLead = (uid, name) => S.fb.update(ref('meta'), { leadUid: uid, leadName: name });
+
+  // ------------------------------------------------------------------ classes
+  async function getClass(code) {
+    code = cleanCode(code);
+    if (!validCode(code)) return null;
+    const snap = await S.fb.get(at('classes/' + code + '/meta'));
+    return snap.exists() ? snap.val() : null;
+  }
+  async function createClass(meta) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const code = genCode();
+      if (await getClass(code)) continue;
+      const key = genCode(24), t = now();
+      await rootUpdate({
+        ['classKeys/' + code]: key,
+        ['classes/' + code + '/meta']: Object.assign({}, meta, { createdAt: t }),
+        ['classes/' + code + '/owners/' + S.uid]: key
+      });
+      markExpiry('classes', code, t);
+      return { code, key };
+    }
+    throw new Error('Could not find a free class code. Please try again.');
+  }
+  // The private key proves this browser belongs to the instructor.
+  async function openClass(code, key) {
+    const meta = await getClass(code);
+    if (!meta) return null;
+    await S.fb.set(at('classes/' + code + '/owners/' + S.uid), key);
+    return meta;
+  }
+  const watchClass = (code, cb, onErr) => S.fb.onValue(at('classes/' + code + '/teams'), snap => cb(snap.val() || {}), onErr);
+  const publishTeam = (classCode, sessionCode, data) => S.fb.set(at('classes/' + classCode + '/teams/' + sessionCode), Object.assign({}, data, { at: now() }));
+  const removeTeam = (classCode, sessionCode) => S.fb.remove(at('classes/' + classCode + '/teams/' + sessionCode));
+  const deleteClass = (code, createdAt) => rootUpdate(erase('classes', code, createdAt));
+
+  // ------------------------------------------------------------------ 90-day cleanup
+  // The free plan has no scheduled jobs, so any visitor's browser quietly clears
+  // what has expired. The rules allow this only for data older than 90 days.
+  const DAY = 24 * 3600 * 1000, KEEP_DAYS = 90;
+  const dayOf = t => Math.floor(t / DAY);
+  // Best effort: a failed index entry must never stop someone from working.
+  async function markExpiry(kind, code, createdAt) {
+    const n = dayOf(createdAt), base = 'expiry/' + kind;
+    try {
+      if (!(await S.fb.get(at(base + '/days/d' + n))).exists()) await S.fb.set(at(base + '/days/d' + n), n).catch(() => {});
+      await S.fb.set(at(base + '/codes/d' + n + '/' + code), true);
+    } catch (e) { /* already listed */ }
+  }
+  function erase(kind, code, createdAt) {
+    const paths = { [kind + '/' + code]: null };
+    if (createdAt) paths['expiry/' + kind + '/codes/d' + dayOf(createdAt) + '/' + code] = null;
+    if (kind === 'classes') paths['classKeys/' + code] = null;
+    return paths;
+  }
+  async function sweep() {
+    let removed = 0;
+    for (const kind of ['sessions', 'classes']) {
+      try {
+        const base = 'expiry/' + kind;
+        const days = Object.values((await S.fb.get(at(base + '/days'))).val() || {}).filter(n => (n + 1) * DAY < now() - KEEP_DAYS * DAY - 60000);
+        for (const n of days) {
+          for (const code of Object.keys((await S.fb.get(at(base + '/codes/d' + n))).val() || {})) {
+            try { await rootUpdate(erase(kind, code, n * DAY)); removed++; } catch (e) { /* another visitor got there first */ }
+          }
+          await S.fb.remove(at(base + '/days/d' + n)).catch(() => {});
+        }
+      } catch (e) { console.info('[SO-WhaT] cleanup skipped:', e && e.message); }
+    }
+    return removed;
   }
 
   function onStatus(cb) { S.statusCbs.push(cb); cb(S.status); }
@@ -289,6 +398,7 @@
   root.SOWSync = {
     init, onStatus, getMeta, createSession, joinSession, resume, watch, unwatch, leave,
     addItem, updateItem, deleteItem, restoreItem, setScore, updateMe, setPhase, removeMember, deleteSession, linkNext,
+    setLead, getClass, createClass, openClass, watchClass, publishTeam, removeTeam, deleteClass, sweep, markExpiry,
     cleanCode, validCode,
     get uid() { return S.uid; },
     get code() { return S.code; },

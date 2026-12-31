@@ -28,6 +28,7 @@ The "who can see what" column is enforced by the database rules, not just hidden
 | `public/styles.css` | All styling, light and dark themes, mobile layout |
 | `public/app.js` | Screens and interaction |
 | `public/engine.js` | The SO-WhaT math (pure functions, tested in Node) |
+| `public/teach.js` | Optional instructor view: class links, progress, statistics across teams |
 | `public/sync.js` | Everything that talks to Firebase |
 | `public/report.js` | PDF, PowerPoint (PptxGenJS, loaded on demand) and CSV exports |
 | `public/firebase-config.js` | Public Firebase web config (**the only file to edit to connect**) |
@@ -75,7 +76,7 @@ The GitHub Action deploys the rules and the site when a pull request is merged i
 ```
 npm install
 npm test             # SO-WhaT math, including the MBA test session (HMN9A3) numbers
-npm run test:rules   # 24 security rules checks against the database emulator (needs Java 21+)
+npm run test:rules   # security rules checks against the database emulator (needs Java 21+)
 npm run test:e2e     # three people run a full session in Chrome (needs Playwright)
 npm run serve        # run the whole app locally against emulators, at http://127.0.0.1:5000
 ```
@@ -86,7 +87,18 @@ When the page is opened at `127.0.0.1:5000` or `localhost:5000` (what `npm run s
 
 - No email, password or real identity is collected. People type a display name.
 - Data lives in the Firebase project's Realtime Database until the lead deletes the session from the Results screen. Download the PDF, PowerPoint or CSV first to keep a copy.
-- To wipe everything, delete the `sessions` node in **Realtime Database → Data**.
+- **90-day cleanup.** Sessions and classes expire 90 days after creation. The rules then block new joins, and the next visitor's browser erases them (the free plan has no scheduled jobs, so nothing is erased while nobody visits). Sessions created before this feature are covered once their lead opens them again; delete older ones by hand.
+- To wipe everything, delete the `sessions`, `classes`, `classKeys` and `expiry` nodes in **Realtime Database → Data**.
+
+## Lead handoff
+
+The lead can pass the role to any member from the lobby, the progress panel or the team button in the top bar. If the lead is offline for a full minute, any member can take over. The rules enforce both.
+
+## Instructor view (optional)
+
+**Open the instructor view** on the home page creates a class. Teams start from the class link or QR code (one person per team) and work as usual. Each team's lead's browser posts progress and, after results are revealed, category averages and factor averages to `classes/{CODE}/teams`. Individual scores are never copied there, and the rules do not let an instructor read them, so independent scoring is not influenced by who is watching. Teams cannot see each other.
+
+The instructor's access is the private link (**Copy my private link**). Anyone holding it can see and delete the class, and it cannot be recovered if lost.
 
 ## Free plan limits
 

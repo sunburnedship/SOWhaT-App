@@ -2,7 +2,7 @@
 // Run: npm run test:rules   (needs Java and firebase-tools; see README)
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'node:fs';
-import { ref, set, get, update, remove } from 'firebase/database';
+import { ref, set, get, update, remove, serverTimestamp } from 'firebase/database';
 
 const env = await initializeTestEnvironment({
   projectId: 'demo-sowhat',
@@ -14,10 +14,11 @@ const S = p => `sessions/${CODE}${p ? '/' + p : ''}`;
 const db = uid => (uid ? env.authenticatedContext(uid) : env.unauthenticatedContext()).database();
 const lead = db('lead'), amy = db('amy'), bob = db('bob'), eve = db('eve'), anon = db(null);
 
+const NOW = Date.now(), DAY = 86400000;
 const meta = (over = {}) => Object.assign({
   title: 'Launch Mark II', question: 'Should we?', mode: 'binary',
   options: { main: { name: 'Main', order: 0 } },
-  leadUid: 'lead', leadName: 'Dr K', phase: 'lobby', createdAt: 1, updatedAt: 1
+  leadUid: 'lead', leadName: 'Dr K', phase: 'lobby', createdAt: NOW, updatedAt: NOW
 }, over);
 const item = (over = {}) => Object.assign({ optionId: 'main', category: 'S', text: 'Strong team', authorName: 'Amy', createdAt: 2 }, over);
 
@@ -149,6 +150,102 @@ await test('only the lead can point the session at a follow-up analysis', async 
   await assertSucceeds(update(ref(lead, S('meta')), { next }));
   const snap = await get(ref(amy, S('meta/next/code')));
   if (snap.val() !== 'XYZ789') throw new Error('member cannot read the follow-up code');
+});
+const admin = fn => env.withSecurityRulesDisabled(c => fn(c.database()));
+await test('the lead can hand over to a member, not to an outsider', async () => {
+  await assertFails(update(ref(lead, S('meta')), { leadUid: 'eve', leadName: 'Eve' }));
+  await assertSucceeds(update(ref(lead, S('meta')), { leadUid: 'amy', leadName: 'Amy' }));
+  await assertFails(update(ref(lead, S('meta')), { phase: 'results' }));
+  await assertSucceeds(update(ref(amy, S('meta')), { leadUid: 'lead', leadName: 'Dr K' }));
+});
+await test('a member can take over only after the lead has been offline for a minute', async () => {
+  await admin(d => update(ref(d, S()), { 'members/amy': { name: 'Amy', joinedAt: 2 }, 'presence/lead': true, 'left/lead': NOW - 120000 }));
+  const take = (d, uid, name) => update(ref(d, S('meta')), { leadUid: uid, leadName: name });
+  await assertFails(take(amy, 'amy', 'Amy'));                              // lead is online
+  await admin(d => update(ref(d, S()), { 'presence/lead': null, 'left/lead': Date.now() - 5000 }));
+  await assertFails(take(amy, 'amy', 'Amy'));                              // only just left
+  await admin(d => set(ref(d, S('left/lead')), Date.now() - 120000));
+  await assertFails(take(eve, 'eve', 'Eve'));                              // not a member
+  await assertFails(take(amy, 'amy', 'Somebody'));                         // wrong name
+  await assertFails(update(ref(amy, S('meta')), { leadUid: 'amy', leadName: 'Amy', phase: 'lobby' }));
+  await assertSucceeds(take(amy, 'amy', 'Amy'));
+  await assertSucceeds(take(amy, 'lead', 'Dr K'));                         // and hand it back
+});
+await test('last-seen times are server times and only your own', async () => {
+  await assertSucceeds(set(ref(amy, S('left/amy')), serverTimestamp()));
+  await assertFails(set(ref(amy, S('left/amy')), 5));
+  await assertFails(set(ref(amy, S('left/lead')), serverTimestamp()));
+});
+
+const K = 'K'.repeat(24), C = 'CWS234', TS = 'TEM234';
+const teach = db('teach');
+const cmeta = (over = {}) => Object.assign({ name: 'Workshop', mode: 'binary', title: 'Launch?', question: '', createdAt: NOW }, over);
+const mk = (d, uid, code, m, key = K) => update(ref(d), { ['classKeys/' + code]: key, ['classes/' + code + '/meta']: m, ['classes/' + code + '/owners/' + uid]: key });
+await test('an instructor can create a class; its key stays secret', async () => {
+  await assertSucceeds(mk(teach, 'teach', C, cmeta()));
+  await assertFails(get(ref(teach, 'classKeys/' + C)));
+  await assertFails(set(ref(eve, 'classKeys/' + C), 'x'.repeat(24)));
+  await assertFails(set(ref(eve, `classes/${C}/owners/eve`), 'x'.repeat(24)));
+  await assertFails(get(ref(eve, `classes/${C}/owners`)));
+  await assertFails(set(ref(eve, `classes/${C}/meta`), cmeta({ name: 'Mine' })));
+  await assertSucceeds(get(ref(eve, `classes/${C}/meta`)));
+  await assertSucceeds(set(ref(db('teach2'), `classes/${C}/owners/teach2`), K)); // same key, second device
+});
+const team = (over = {}) => Object.assign({ team: 'Team 1', title: 'Launch?', phase: 'lobby', members: 1, done: 0, at: NOW }, over);
+await test('only a class team’s lead can post to the class, and only the instructor can read it', async () => {
+  await assertFails(set(ref(lead, `sessions/${TS}/meta`), meta({ class: { code: 'NQNE23', name: 'x', team: 'y' } })));
+  await assertSucceeds(set(ref(lead, `sessions/${TS}/meta`), meta({ class: { code: C, name: 'Workshop', team: 'Team 1' } })));
+  await assertSucceeds(set(ref(lead, `sessions/${TS}/members/lead`), { name: 'Dr K', joinedAt: NOW }));
+  await assertSucceeds(update(ref(lead, `sessions/${TS}/meta`), { phase: 'identify' }));
+  await assertSucceeds(set(ref(lead, `classes/${C}/teams/${TS}`), team()));
+  await assertFails(set(ref(eve, `classes/${C}/teams/${TS}`), team()));
+  await assertFails(set(ref(lead, `classes/${C}/teams/${CODE}`), team())); // session not in this class
+  await assertFails(set(ref(lead, `classes/${C}/teams/${TS}`), team({ scores: { a: 1 } })));
+  await assertFails(get(ref(lead, `classes/${C}/teams`)));
+  await assertFails(get(ref(eve, `classes/${C}/teams`)));
+  await assertSucceeds(get(ref(teach, `classes/${C}/teams`)));
+});
+await test('the instructor cannot read a team’s members, items or individual scores', async () => {
+  await admin(d => update(ref(d, `sessions/${TS}`), { 'meta/phase': 'results', 'scores/lead/i1': 3 }));
+  for (const p of ['members', 'items', 'scores', 'scores/lead']) await assertFails(get(ref(teach, `sessions/${TS}/${p}`)));
+});
+await test('only the instructor can delete a live class', async () => {
+  const del = d => update(ref(d), { ['classes/' + C]: null, ['classKeys/' + C]: null });
+  await assertFails(del(eve));
+  await assertSucceeds(del(teach));
+  await assertFails(set(ref(lead, `classes/${C}/teams/${TS}`), team()));
+});
+const today = Math.floor(NOW / DAY);
+await test('the cleanup index accepts only the true creation day, and hides current codes', async () => {
+  const E = 'expiry/sessions/';
+  await assertSucceeds(set(ref(lead, E + 'days/d' + today), today));
+  await assertFails(set(ref(eve, E + 'days/d' + (today - 100)), today));             // name and value must agree
+  await assertSucceeds(set(ref(lead, E + `codes/d${today}/${TS}`), true));
+  await assertSucceeds(set(ref(eve, E + 'days/d' + (today - 100)), today - 100));
+  await assertFails(set(ref(eve, E + `codes/d${today - 100}/${TS}`), true));         // cannot age someone's session
+  await assertFails(get(ref(eve, E + 'codes/d' + today)));
+  await assertFails(get(ref(eve, E + 'codes')));
+  await assertFails(remove(ref(eve, E + `codes/d${today}/${TS}`)));                  // still in use
+  await assertFails(remove(ref(eve, E + 'days/d' + today)));
+});
+await test('after 90 days anyone can clear a session or class, and nobody new can open it', async () => {
+  const OLD = 'QRD234', d0 = today - 92, age = d0 * DAY + 5;
+  await admin(d => update(ref(d), {
+    ['sessions/' + OLD]: { meta: meta({ createdAt: age }), members: { lead: { name: 'Dr K', joinedAt: age } } },
+    ['classes/' + OLD]: { meta: cmeta({ createdAt: age }), owners: { teach: K } }, ['classKeys/' + OLD]: K,
+    [`expiry/sessions/days/d${d0}`]: d0, [`expiry/sessions/codes/d${d0}/${OLD}`]: true,
+    [`expiry/classes/days/d${d0}`]: d0, [`expiry/classes/codes/d${d0}/${OLD}`]: true
+  }));
+  await assertFails(get(ref(eve, `sessions/${OLD}/meta`)));
+  await assertFails(get(ref(eve, `classes/${OLD}/meta`)));
+  await assertFails(set(ref(eve, `sessions/${OLD}/members/eve`), { name: 'Eve', joinedAt: NOW }));
+  await assertSucceeds(get(ref(lead, `sessions/${OLD}/meta`)));
+  await assertSucceeds(get(ref(eve, `expiry/sessions/codes/d${d0}`)));
+  await assertFails(remove(ref(eve, `expiry/sessions/codes/d${d0}/${OLD}`)));          // must delete the data too
+  await assertSucceeds(update(ref(eve), { ['sessions/' + OLD]: null, [`expiry/sessions/codes/d${d0}/${OLD}`]: null }));
+  await assertSucceeds(update(ref(eve), { ['classes/' + OLD]: null, ['classKeys/' + OLD]: null, [`expiry/classes/codes/d${d0}/${OLD}`]: null }));
+  await assertSucceeds(remove(ref(eve, `expiry/sessions/days/d${d0}`)));
+  await assertFails(remove(ref(eve, 'sessions/' + TS)));                               // a current one is safe
 });
 await test('only the lead can delete the session', async () => {
   await assertFails(remove(ref(amy, S())));

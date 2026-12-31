@@ -108,4 +108,19 @@ if (legacy && fs.existsSync(legacy)) {
   });
 }
 
+test('class statistics compare teams on one option or on their top choice', () => {
+  const r = (rec, verdict, S) => ({ name: 'x', S, W: 1, O: 2, T: 1, X: 0, Y: 0, sowt: 0, NCV: 0.5, recommendation: rec, verdict });
+  const teams = [
+    { team: 'A', results: { o0: r(0.6, 'yes-strong', 3), o1: r(-0.2, 'no-lean', 1) }, factors: { a: { o: 'o0', c: 'S', t: 'f1', avg: 3, sd: 0 }, b: { o: 'o1', c: 'S', t: 'f2', avg: 2, sd: 0 } } },
+    { team: 'B', results: { o0: r(0.2, 'yes-lean', 2), o1: r(0.4, 'yes-lean', 2) } },
+    { team: 'C' }
+  ];
+  const s0 = E.classStats(teams, 'o0');
+  assert.strictEqual(s0.n, 2); assert(close(s0.mean, 0.4, 1e-9)); assert(close(s0.sd, 0.2, 1e-9)); assert(close(s0.S.mean, 2.5, 1e-9));
+  assert.deepStrictEqual(s0.topChoices, { o0: 1, o1: 1 }); assert.strictEqual(s0.verdicts['yes-strong'], 1);
+  assert.deepStrictEqual(s0.factors.map(f => f.t), ['f1']);
+  assert(close(E.classStats(teams, null).mean, 0.5, 1e-9));
+  assert.strictEqual(E.classStats([], 'o0').n, 0);
+});
+
 console.log(`\n${passed} engine tests passed`);
