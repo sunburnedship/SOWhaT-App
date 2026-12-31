@@ -334,6 +334,131 @@ try {
   ok('lead starts a new analysis and the teammate joins it with one tap');
 
 
+  // ---------------------------------------------------------------- instructor view
+  const admin = async (method, p, body) => { // the emulator's owner token bypasses the rules
+    const r = await fetch(`http://127.0.0.1:9000/${p}.json?ns=demo-sowhat-default-rtdb`, { method, headers: { Authorization: 'Bearer owner' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return r.json();
+  };
+  const prof = await person('prof');
+  await prof.page.goto(BASE + '/');
+  await prof.page.click('[data-act=teach]');
+  await prof.page.waitForSelector('#class-form');
+  await shot(prof, '20-instructor-create');
+  await prof.page.fill('#k-name', 'Innovation workshop');
+  await prof.page.fill('#k-title', 'Launch the Mark II in Q3');
+  await prof.page.click('#class-form button[type=submit]');
+  await prof.page.waitForSelector('.big-code');
+  const link = (await prof.page.textContent('.invite .link')).trim();
+  assert(/#class=[A-Z0-9]{6}$/.test(link), 'team link ' + link);
+
+  // two teams run at once; each has a lead and one teammate
+  const run = async (a, b, team, votes) => {
+    await a.page.goto(link);
+    await a.page.waitForSelector('#c-team');
+    await shot(a, '21-class-start-' + a.name);
+    await a.page.fill('#c-team', team);
+    await a.page.fill('#c-name', a.name);
+    await a.page.click('#create-form button[type=submit]');
+    await a.page.waitForSelector('.class-line');
+    const sc = (await a.page.textContent('.big-code')).trim();
+    await b.page.goto(BASE + '/#join=' + sc);
+    await b.page.waitForFunction(c => { const i = document.querySelector('#j-code'); return i && i.value === c; }, sc);
+    await b.page.fill('#j-name', b.name);
+    await b.page.click('#join-form button[type=submit]');
+    await b.page.waitForSelector('.class-line');
+    await a.page.waitForFunction(() => document.querySelectorAll('.members .member').length === 2);
+    await a.page.click('[data-act=start]');
+    for (const p of [a, b]) await phaseIs(p, 'Identify');
+    for (const c of ['S', 'W', 'O', 'T']) await add(b, c, `${team} ${c}`);
+    return { sc, votes };
+  };
+  const score = async (p, votes) => {
+    await phaseIs(p, 'Score');
+    await p.page.waitForFunction(() => document.querySelectorAll('.srow').length === 4);
+    for (const [i, v] of votes.entries()) await p.page.locator('.srow').nth(i).locator('.seg button').nth(v).click();
+    await p.page.click('[data-act=submit]');
+  };
+  const fresh = async (n, dev) => person(n, 'light', dev);
+  const [l1, m1, l2, m2] = [await fresh('Lena'), await fresh('Max', PHONE), await fresh('Omar'), await fresh('Tia')];
+  const t1 = await run(l1, m1, 'Team 1'), t2 = await run(l2, m2, 'Team 2');
+  await prof.page.waitForFunction(() => document.querySelectorAll('.members .member').length === 2);
+  await prof.page.waitForSelector('text=2 people · Identify');
+  ok('two teams start from the class link and the instructor sees their progress');
+
+  // ---- lead handoff: Lena passes the lead to Max, who runs the rest from a phone
+  await l1.page.click('.topbar [data-act=team]');
+  await l1.page.waitForTimeout(300);
+  await shot(l1, '22-team-dialog');
+  await l1.page.click('.modal [data-act=make-lead]');
+  await l1.page.click('.modal [data-r="1"]');
+  await m1.page.waitForSelector('[data-act=to-consolidate]');
+  await l1.page.waitForFunction(() => !document.querySelector('[data-act=to-consolidate]'));
+  ok('the lead hands over to a teammate, who gets the lead controls');
+
+  // ---- takeover: Omar's laptop dies. Tia is offered the lead only after a minute.
+  const uid2 = (await admin('GET', `sessions/${t2.sc}/meta`)).leadUid;
+  await l2.ctx.close();
+  await m2.page.waitForTimeout(6000);
+  assert(await m2.page.locator('[data-act=take-lead]').count() === 0, 'no takeover right away');
+  await admin('PUT', `sessions/${t2.sc}/left/${uid2}`, Date.now() - 70000); // skip the wait
+  await m2.page.waitForSelector('.banner [data-act=take-lead]', { timeout: 15000 });
+  await shot(m2, '23-takeover');
+  await m2.page.click('.banner [data-act=take-lead]');
+  await m2.page.click('.modal [data-r="1"]');
+  await m2.page.waitForSelector('[data-act=to-consolidate]');
+  ok('a teammate can take over once the lead has been offline for a minute');
+
+  // ---- both teams finish; the statistics appear
+  for (const [boss, others, votes] of [[m1, [l1], [3, 1, 3, 1]], [m2, [], [1, 3, 1, 2]]]) {
+    await boss.page.click('[data-act=to-consolidate]');
+    await boss.page.click('.modal [data-r="1"]');
+    await phaseIs(boss, 'Consolidate');
+    await boss.page.click('[data-act=to-score]');
+    await boss.page.click('.modal [data-r="1"]');
+    for (const p of [boss, ...others]) await score(p, votes);
+    assert(await prof.page.locator('.tbl').count() === (boss === m1 ? 0 : 2), 'no results shown before the reveal');
+    await boss.page.waitForTimeout(500);
+    await boss.page.click('[data-act=to-results]');
+    if (!others.length || await boss.page.locator('.modal [data-r="1"]').count()) await boss.page.click('.modal [data-r="1"]');
+    await phaseIs(boss, 'Results');
+    await prof.page.waitForSelector('.tbl >> text=' + (boss === m1 ? 'Team 1' : 'Team 2'));
+  }
+  const avg = (await prof.page.locator('.kpis .val').nth(1).textContent()).trim();
+  const er = v => E.calculate(['S', 'W', 'O', 'T'].map((c, i) => ({ id: 'i' + i, optionId: 'main', category: c })), v.map((s, i) => ({ itemId: 'i' + i, uid: 'u', score: s })), 'main').recommendation;
+  const wantAvg = E.signed((er([3, 1, 3, 1]) + er([1, 3, 1, 2])) / 2, 2);
+  assert(avg === wantAvg, `class average ${avg}, expected ${wantAvg}`);
+  const [kDl] = await Promise.all([prof.page.waitForEvent('download'), prof.page.click('[data-teach=csv]')]);
+  assert(readFileSync(await kDl.path(), 'utf8').includes('Team 2'), 'class CSV');
+  const posted = JSON.stringify(await admin('GET', 'classes'));
+  assert(!/Lena|Max|Tia|Omar/.test(posted), 'no member names reach the class');
+  await shot(prof, '24-instructor-stats');
+  await prof.page.setViewportSize({ width: 390, height: 844 });
+  assert(await prof.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 0, 'instructor view fits a phone');
+  const gd = await prof.page.locator('.guide .txt').boundingBox();
+  assert(gd.height < 160, 'no empty gap in the phone header, height ' + gd.height);
+  await shot(prof, '25-instructor-phone');
+  ok(`instructor sees statistics across teams (average ${avg}) and no names or individual scores`);
+
+  // ---- the private link opens the class on another device; a wrong key does not
+  const [cCode, { key: cKey }] = await prof.page.evaluate(() => { const c = JSON.parse(localStorage.getItem('sowhat:classes'))[0]; return [c.code, c]; });
+  const prof2 = await person('prof2');
+  await prof2.page.goto(`${BASE}/#teach=${cCode}.${'X'.repeat(24)}`);
+  await prof2.page.waitForSelector('text=That instructor link is not valid');
+  await prof2.page.goto(`${BASE}/#teach=${cCode}.${cKey}`);
+  await prof2.page.waitForSelector('.tbl >> text=Team 1');
+  ok('the private link works on a second device and a wrong key is refused');
+
+  // ---- 90-day cleanup
+  const d0 = Math.floor(Date.now() / 864e5) - 95, old = d0 * 864e5 + 1000;
+  await admin('PUT', 'sessions/ZZZ999', { meta: { title: 'Old', question: '', mode: 'binary', options: { main: { name: 'Main', order: 0 } }, leadUid: 'x', leadName: 'X', phase: 'results', createdAt: old, updatedAt: old } });
+  await admin('PATCH', 'expiry/sessions', { ['days/d' + d0]: d0, ['codes/d' + d0 + '/ZZZ999']: true });
+  await prof2.page.evaluate(() => window.SOWSync.sweep());
+  assert(await admin('GET', 'sessions/ZZZ999') === null, 'expired session erased');
+  assert(await admin('GET', 'expiry/sessions/days/d' + d0) === null, 'index entry erased');
+  assert(await admin('GET', `sessions/${t1.sc}/meta/phase`) === 'results', 'current session kept');
+  assert(await admin('GET', `expiry/sessions/codes/d${Math.floor(Date.now() / 864e5)}/${t1.sc}`) === true, 'current session is indexed for later');
+  ok('a visit erases sessions older than 90 days and leaves current ones alone');
+
   assert(errors.length === 0, 'no page errors: ' + errors.join('; '));
   ok('no JavaScript errors in any browser');
 } catch (e) {

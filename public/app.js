@@ -29,7 +29,9 @@
     busy: false,
     // session
     code: null, meta: null, members: {}, presence: {}, items: [], scores: [],
-    activeOpt: null, editing: null, lastPhase: null, lastNext: null,
+    left: {}, scoresScope: 'none',
+    activeOpt: null, editing: null, lastPhase: null, lastNext: null, lastLead: null,
+    pendingClass: null,      // { code, meta } after opening a class link
     sort: { key: 'avg', dir: -1 },
     errorText: ''
   };
@@ -175,6 +177,30 @@
     root.querySelector('.acts [data-inv="close"]').focus();
   }
 
+  // Who is here and who leads, reachable from every phase.
+  function teamDialog() {
+    const root = $('#modal-root'), prev = document.activeElement;
+    root.innerHTML = `<div class="modal-backdrop" role="presentation"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="tm-t">
+      <h3 id="tm-t">Your team</h3>
+      <p>${isLead() ? 'You lead this session. Use the crown to hand the lead to someone else.' : `${esc(state.meta.leadName)} leads this session. If the lead goes offline for a minute, anyone on the team can take over.`}</p>
+      <div class="members">${memberList().map(m => memberRow(m, `<span class="state-dot ${online(m.uid) ? 'on' : ''}"></span>${online(m.uid) ? 'Online' : 'Away'}`)).join('')}</div>
+      <div class="acts">${leadGone() ? `<button type="button" class="btn btn-secondary" data-act="take-lead">${icon('i-crown')} Take over as lead</button>` : ''}
+        <button type="button" class="btn btn-primary" data-x>Done</button></div></div></div>`;
+    const close = () => { root.innerHTML = ''; document.removeEventListener('keydown', onKey, true); if (prev && prev.focus) prev.focus(); };
+    const onKey = e => {
+      if (!root.querySelector('#tm-t')) { document.removeEventListener('keydown', onKey, true); return; } // replaced by a confirm dialog
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      if (e.key === 'Tab') {
+        const f = [...root.querySelectorAll('button')]; const i = f.indexOf(document.activeElement);
+        e.preventDefault(); f[(i + (e.shiftKey ? f.length - 1 : 1)) % f.length].focus();
+      }
+    };
+    root.querySelector('.modal-backdrop').addEventListener('click', e => { if (e.target.classList.contains('modal-backdrop')) close(); });
+    root.querySelector('[data-x]').addEventListener('click', close);
+    document.addEventListener('keydown', onKey, true);
+    root.querySelector('[data-x]').focus();
+  }
+
   // ================================================================ theme
   function setTheme(t) { document.documentElement.dataset.theme = t; lsSet(LS.theme, t); render(); }
   function themeBtn() {
@@ -231,6 +257,7 @@
     switch (state.view) {
       case 'boot': return topbarHome() + `<div class="center-screen"><div><div class="spinner"></div><p class="muted" style="margin-top:14px">Connecting…</p></div></div>`;
       case 'home': return topbarHome() + viewHome();
+      case 'teach': case 'class': return topbarHome() + Teach.view(state.view);
       case 'session': return viewSession();
       case 'ended': return topbarHome() + notice('i-info', 'This session has ended', 'The lead deleted this session, so its data is gone. If you downloaded the PDF or CSV, that copy is yours to keep.');
       case 'removed': return topbarHome() + notice('i-user-x', 'You were removed from this session', 'The session lead removed you. Ask them for the code if this was a mistake.');
@@ -268,7 +295,7 @@
     const tab = state.pendingJoin ? 'join' : state.homeTab;
     const recent = lsGet(LS.recent, []);
     return `<main class="page narrow">
-      <section class="home-hero${state.pendingJoin ? ' invited' : ''}">
+      <section class="home-hero${state.pendingJoin || state.pendingClass ? ' invited' : ''}">
         <div>
           <span class="eyebrow">${icon('i-sparkle')} Team decision analysis</span>
           <h1>Decide together, <span class="grad">without the loudest voice winning.</span></h1>
@@ -286,6 +313,7 @@
             <button type="button" role="tab" aria-selected="${tab === 'join'}" data-act="tab" data-tab="join">Join a team</button>
           </div>
           ${state.followFrom && tab === 'create' ? `<div class="follow-note">${icon('i-users')}<div><b>New analysis for your team</b><span>Everyone from “${esc(state.followFrom.title)}” gets a button to join it. <button type="button" class="link-btn" data-act="cancel-rerun">Cancel</button></span></div></div>` : ''}
+          ${state.pendingClass && tab === 'create' ? classNote() : ''}
           ${tab === 'create' ? createForm(name) : joinForm(name)}
         </div>
       </section>
@@ -298,19 +326,40 @@
             <button type="button" class="icon-btn forget" data-act="forget" data-code="${esc(r.code)}" aria-label="Remove from this list" title="Remove from this list">${icon('i-x')}</button>
           </div>`).join('')}
         </div></section>` : ''}
+      <p class="teach-link">Running a class or workshop with several teams? <button type="button" class="link-btn" data-act="teach">Open the instructor view</button></p>
       <footer class="site-foot">
         <p><b>SO-WhaT</b> is an independent tool for structured team decision analysis, for classrooms and teams.</p>
-        <p>No accounts or passwords. You only type a display name, and your team's work is shared only with people who have your session code.</p>
+        <p>No accounts or passwords. You only type a display name, and your team's work is shared only with people who have your session code. If you start from a class link, your instructor also sees your team's averages. Data is deleted after 90 days.</p>
         <p><a href="about.html">About and privacy</a></p>
       </footer>
     </main>`;
   }
 
+  function classNote() {
+    const c = state.pendingClass;
+    return `<div class="follow-note">${icon('i-users')}<div><b>${esc(c.meta.name)}</b>
+      <span>One person per team starts here. Teammates then join with the code or QR you get next.</span>
+      <span>Your instructor will see your team’s progress, factors and average scores. They never see anyone’s individual scores.
+      <button type="button" class="link-btn" data-act="drop-class">Not part of this class</button></span></div></div>`;
+  }
+
   function createForm(name) {
+    const cls = state.pendingClass, fixed = cls && cls.meta.mode !== 'free' ? cls.meta : null;
     const comp = state.createMode === 'comparative';
+    const nameField = `<div class="field"><label for="c-name">Your name</label>
+        <input class="input" id="c-name" data-keep="c-name" maxlength="40" autocomplete="nickname" enterkeyhint="go" placeholder="How the team will see you" value="${esc(name)}"></div>
+      <button type="submit" class="btn btn-primary btn-lg btn-block" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Creating…' : 'Create session'} ${icon('i-arrow-right')}</button>`;
+    const teamField = cls ? `<div class="field"><label for="c-team">Team name</label>
+        <input class="input" id="c-team" data-keep="c-team" maxlength="40" autocomplete="off" placeholder="e.g. Team 4" data-autofocus></div>` : '';
+    if (fixed) return `<form id="create-form" novalidate>
+      <div class="fixed-decision"><span class="label">Your class is deciding</span><b>${esc(fixed.title)}</b>
+        ${fixed.question ? `<p>${esc(fixed.question)}</p>` : ''}
+        ${fixed.mode === 'comparative' ? `<div class="chips">${classOptions(fixed).map(o => `<span class="badge brand">${esc(o)}</span>`).join('')}</div>` : ''}</div>
+      ${teamField}${nameField}</form>`;
     return `<form id="create-form" novalidate>
+      ${teamField}
       <div class="field"><label for="c-title">What are you deciding?</label>
-        <input class="input" id="c-title" data-keep="c-title" maxlength="120" placeholder="e.g. Launch the Mark II in Q3" data-autofocus></div>
+        <input class="input" id="c-title" data-keep="c-title" maxlength="120" placeholder="e.g. Launch the Mark II in Q3" ${cls ? '' : 'data-autofocus'}></div>
       <div class="field"><label for="c-q">Decision question <span class="faint">(optional)</span></label>
         <textarea class="input" id="c-q" data-keep="c-q" maxlength="600" rows="2" placeholder="e.g. Should we launch the Mark II prototype in Q3?"></textarea></div>
       <div class="field"><span class="label">Decision type</span>
@@ -327,9 +376,7 @@
         </div>
         ${state.createOptions.length < 10 ? `<button type="button" class="btn btn-ghost btn-sm" data-act="opt-add" style="margin-top:8px;align-self:flex-start">${icon('i-plus')} Add option</button>` : ''}
       </div>` : ''}
-      <div class="field"><label for="c-name">Your name</label>
-        <input class="input" id="c-name" data-keep="c-name" maxlength="40" autocomplete="nickname" enterkeyhint="go" placeholder="How the team will see you" value="${esc(name)}"></div>
-      <button type="submit" class="btn btn-primary btn-lg btn-block" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Creating…' : 'Create session'} ${icon('i-arrow-right')}</button>
+      ${nameField}
     </form>`;
   }
 
@@ -344,6 +391,8 @@
     </form>`;
   }
 
+  const classOptions = m => Object.keys(m.options || {}).sort().map(k => m.options[k]);
+
   // ================================================================ session shell
   function viewSession() {
     if (!state.meta) return topbarHome() + `<div class="center-screen"><div class="spinner"></div></div>`;
@@ -356,7 +405,17 @@
     else body = viewResults();
     const banner = (state.conn === 'lost' || state.conn === 'blocked')
       ? `<div class="banner">${icon('i-wifi-off')} Connection lost. Your changes will sync when you’re back online.</div>` : '';
-    return topbarSession() + banner + body;
+    return topbarSession() + banner + leadAwayBanner() + body;
+  }
+
+  // A teammate can take over once the lead has been offline for a minute.
+  const leadGone = () => {
+    const l = state.meta && state.meta.leadUid;
+    return !!l && !isLead() && !!me() && !online(l) && typeof state.left[l] === 'number' && Date.now() - state.left[l] > 65000;
+  };
+  function leadAwayBanner() {
+    return leadGone() ? `<div class="banner" role="status"><span>${esc(state.meta.leadName)}, your lead, has gone offline.</span>
+      <button type="button" class="btn btn-secondary btn-sm" data-act="take-lead">${icon('i-crown')} Take over as lead</button></div>` : '';
   }
 
   function topbarSession() {
@@ -371,6 +430,7 @@
       <div class="spacer"></div>
       ${connBadge()}
       <div class="avatar-stack hide-sm" aria-label="${ms.length} members">${shown.map(m => avatar(m.name, memberIndex(m.uid))).join('')}${ms.length > 4 ? `<span class="more">+${ms.length - 4}</span>` : ''}</div>
+      <button type="button" class="icon-btn" data-act="team" aria-label="Team and lead" title="Team and lead">${icon('i-users')}</button>
       ${themeBtn()}
       <button type="button" class="icon-btn" data-act="leave" aria-label="Leave session" title="Leave session">${icon('i-log-out')}</button>
     </header>`;
@@ -425,7 +485,7 @@
     return `<div class="member">${avatar(m.name, memberIndex(m.uid), '', online(m.uid))}
       <div class="grow"><div class="nm">${esc(m.name)}${lead ? '<span class="role">Lead</span>' : ''}${mine ? '<span class="role you">You</span>' : ''}</div>
       <div class="st2">${statusHtml}</div></div>
-      ${canKick ? `<button type="button" class="icon-btn danger kick" data-act="kick" data-uid="${esc(m.uid)}" aria-label="Remove ${esc(m.name)}" title="Remove from session">${icon('i-user-x')}</button>` : ''}
+      ${canKick ? `<button type="button" class="icon-btn" data-act="make-lead" data-uid="${esc(m.uid)}" aria-label="Make ${esc(m.name)} the lead" title="Make lead">${icon('i-crown')}</button><button type="button" class="icon-btn danger kick" data-act="kick" data-uid="${esc(m.uid)}" aria-label="Remove ${esc(m.name)}" title="Remove from session">${icon('i-user-x')}</button>` : ''}
     </div>`;
   }
 
@@ -461,6 +521,7 @@
             <button type="button" class="btn btn-secondary" data-act="invite">${icon('i-qr')} Show QR for the room</button>
           </div>
           <div class="link">${esc(inviteLink(state.code))}</div>
+          ${state.meta.class ? `<p class="class-line">${icon('i-info')}<span>${esc(state.meta.class.team)} in <b>${esc(state.meta.class.name)}</b>. The instructor sees this team’s progress, factors and average scores, never anyone’s individual scores.</span></p>` : ''}
         </div>
         <div class="card">
           <div class="card-head"><div><div class="card-title">Who’s here</div><div class="card-sub">${ms.length} of ${MAX_MEMBERS} places taken</div></div><span class="badge brand">${icon('i-users')} ${ms.length}</span></div>
@@ -703,8 +764,9 @@
   async function enterSession(code, role) {
     state.code = code;
     state.view = 'session';
-    state.meta = null; state.members = {}; state.presence = {}; state.items = []; state.scores = [];
-    state.editing = null; state.lastPhase = null; state.lastNext = null;
+    state.meta = null; state.members = {}; state.presence = {}; state.items = []; state.scores = []; state.left = {}; state.scoresScope = 'none';
+    state.editing = null; state.lastPhase = null; state.lastNext = null; state.lastLead = null;
+    lastPublished = null;
     lsSet(LS.current, code);
     if (history.replaceState) history.replaceState(null, '', location.pathname);
     Sync.watch({
@@ -717,14 +779,19 @@
         if (prev && prev !== m.phase) onPhaseChange(prev, m.phase);
         if (prev && m.next && !state.lastNext && m.leadUid !== Sync.uid) toast(`${m.leadName} started a new analysis. Tap “Join the new analysis” to follow.`, { ms: 6000 });
         state.lastNext = m.next ? m.next.code : null;
+        if (state.lastLead && state.lastLead !== m.leadUid) toast(m.leadUid === Sync.uid ? 'You are now the lead.' : `${m.leadName} is now the lead.`, { ms: 5000 });
+        if (!state.lastLead && isLead()) Sync.markExpiry('sessions', code, m.createdAt);
+        state.lastLead = m.leadUid;
+        queuePublish();
         state.lastPhase = m.phase;
-        rememberRecent(isLead() ? 'lead' : role);
+        rememberRecent(isLead() ? 'lead' : 'member');
         render();
       },
-      members(v) { state.members = v; syncCounts(); render(); },
+      members(v) { state.members = v; syncCounts(); queuePublish(); render(); },
+      left(v) { state.left = v; render(); },
       presence(v) { state.presence = v; render(); },
-      items(v) { state.items = v; syncCounts(); render(); },
-      scores(v) { state.scores = v; syncCounts(); render(); },
+      items(v) { state.items = v; syncCounts(); queuePublish(); render(); },
+      scores(v, scope) { state.scores = v; state.scoresScope = scope; syncCounts(); queuePublish(); render(); },
       removed() { setTimeout(() => { if (state.view === 'session' && state.meta) endedOrRemoved('removed'); }, 400); },
       error(e) { if (!/permission/i.test(e && e.message)) console.warn('listener', e && e.message); }
     });
@@ -775,12 +842,49 @@
     }, 250);
   }
 
+  // ---- class sessions: the lead's browser posts progress and averages, never raw scores
+  let lastPublished = null, publishTimer = null;
+  function classPayload() {
+    const p = phase(), ms = memberList(), cls = state.meta.class;
+    const d = {
+      team: cls.team, title: state.meta.title, phase: p, members: Math.min(20, ms.length),
+      done: Math.min(20, ms.filter(m => p === 'identify' ? m.identifyDone : (p === 'score' || p === 'results') && submittedAll(m)).length)
+    };
+    if (p !== 'results') return d;
+    if (state.scoresScope !== 'all' || !state.items.length) return null; // not loaded yet
+    d.results = {}; d.factors = {};
+    const r4 = n => Math.round(n * 1e4) / 1e4;
+    options().forEach((o, i) => {
+      const c = E.calculate(state.items, state.scores, o.id), out = { name: o.name, verdict: c.verdict };
+      ['S', 'W', 'O', 'T', 'X', 'Y', 'sowt', 'NCV', 'recommendation'].forEach(k => { out[k] = r4(c[k]); });
+      d.results['o' + i] = out;
+      c.itemDetails.forEach(f => { if (f.n) d.factors[f.id] = { o: 'o' + i, c: f.category, t: f.text, avg: r4(f.avg), sd: r4(f.spread) }; });
+    });
+    return d;
+  }
+  async function publishNow() {
+    clearTimeout(publishTimer);
+    if (state.view !== 'session' || !state.meta || !state.meta.class || !isLead() || !me()) return;
+    const d = classPayload();
+    if (!d) return;
+    const key = JSON.stringify(d);
+    if (key === lastPublished) return;
+    lastPublished = key;
+    try { await Sync.publishTeam(state.meta.class.code, state.code, d); }
+    catch (e) { lastPublished = null; console.info('class update skipped:', e && e.message); } // class deleted or offline
+  }
+  function queuePublish() { clearTimeout(publishTimer); publishTimer = setTimeout(publishNow, 400); }
+
   async function createSession(form) {
-    const title = form.querySelector('#c-title').value.trim();
-    const question = form.querySelector('#c-q').value.trim();
+    const cls = state.pendingClass, fixed = cls && cls.meta.mode !== 'free' ? cls.meta : null;
+    const mode = fixed ? fixed.mode : state.createMode;
+    const title = fixed ? fixed.title : form.querySelector('#c-title').value.trim();
+    const question = fixed ? fixed.question || '' : form.querySelector('#c-q').value.trim();
+    const team = cls ? form.querySelector('#c-team').value.trim() : '';
+    if (cls && !team) { toast('Add a team name so your instructor can tell teams apart.', { error: true }); form.querySelector('#c-team').focus(); return; }
     const name = form.querySelector('#c-name').value.trim();
-    const comp = state.createMode === 'comparative';
-    const opts = comp ? [...form.querySelectorAll('[data-opt]')].map(i => i.value.trim()).filter(Boolean) : [];
+    const comp = mode === 'comparative';
+    const opts = fixed ? classOptions(fixed) : comp ? [...form.querySelectorAll('[data-opt]')].map(i => i.value.trim()).filter(Boolean) : [];
     if (!title) { toast('Add what you are deciding.', { error: true }); form.querySelector('#c-title').focus(); return; }
     if (comp && opts.length < 2) { toast('Add at least two options to compare.', { error: true }); return; }
     if (comp && new Set(opts.map(o => o.toLowerCase())).size !== opts.length) { toast('Each option needs a different name.', { error: true }); return; }
@@ -788,9 +892,9 @@
     lsSet(LS.name, name);
     state.busy = true; render();
     try {
-      const code = await Sync.createSession({ title, question, mode: state.createMode, options: opts, leadName: name });
+      const code = await Sync.createSession({ title, question, mode, options: opts, leadName: name, cls: cls ? { code: cls.code, name: cls.meta.name, team } : null });
       const from = state.followFrom;
-      state.busy = false; state.createOptions = ['', '']; state.followFrom = null;
+      state.busy = false; state.createOptions = ['', '']; state.followFrom = null; state.pendingClass = null;
       if (from) {
         try { await Sync.linkNext(from.code, { code, title }); }
         catch (e) { fail(e, 'Your teammates could not be invited automatically. Share the new code instead'); }
@@ -823,6 +927,7 @@
 
   async function leave() {
     if (state.view === 'session' && !(await confirmDialog({ title: 'Leave this session?', body: 'You can come back any time from “Your recent sessions” or with the code ' + state.code + '.', confirm: 'Leave' }))) return;
+    await publishNow();
     await Sync.leave();
     lsSet(LS.current, null);
     state.view = 'home'; state.meta = null; state.code = null;
@@ -911,7 +1016,7 @@
     const a = t.dataset.act;
     switch (a) {
       case 'theme': setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); break;
-      case 'go-home': if (state.view === 'session') leave(); else { state.view = 'home'; render(); } break;
+      case 'go-home': if (state.view === 'session') leave(); else { Teach.close(); state.view = 'home'; render(); } break;
       case 'retry': location.reload(); break;
       case 'tab': state.homeTab = t.dataset.tab; state.pendingJoin = null; if (t.dataset.tab !== 'create') state.followFrom = null; render(); break;
       case 'mode': state.createMode = t.dataset.mode; render(); break;
@@ -924,6 +1029,24 @@
       case 'invite': inviteDialog(); break;
       case 'share': shareInvite(); break;
       case 'copy-code': copy(state.code, 'Code copied'); break;
+      case 'team': teamDialog(); break;
+      case 'teach': Teach.open(); break;
+      case 'drop-class': state.pendingClass = null; if (history.replaceState) history.replaceState(null, '', location.pathname); render(); break;
+      case 'make-lead': {
+        const m = state.members[t.dataset.uid];
+        if (m && await confirmDialog({ title: `Make ${m.name} the lead?`, body: `${m.name} will run the session from here: moving phases, editing the shared list and revealing results. You stay on the team as a member.${online(t.dataset.uid) ? '' : ' They look offline right now.'}`, confirm: 'Make lead' })) {
+          await publishNow();
+          Sync.setLead(t.dataset.uid, m.name).catch(fail);
+        }
+        break;
+      }
+      case 'take-lead': {
+        const m = me();
+        if (m && await confirmDialog({ title: 'Take over as lead?', body: `${state.meta.leadName} has been offline for more than a minute. You will run the session from here. You can hand the lead back later.`, confirm: 'Take over' })) {
+          try { await Sync.setLead(Sync.uid, m.name); } catch (err) { console.warn(err); toast('Could not take over. The lead may be back, or a teammate got there first.', { error: true, ms: 6000 }); }
+        }
+        break;
+      }
       case 'kick': {
         const m = state.members[t.dataset.uid];
         if (m && await confirmDialog({ title: `Remove ${m.name}?`, body: 'They will leave the session. Their items stay in the list.', confirm: 'Remove', danger: true })) Sync.removeMember(t.dataset.uid).catch(fail);
@@ -971,6 +1094,7 @@
         break;
       }
       case 'rerun': {
+        await publishNow();
         state.followFrom = { code: state.code, title: state.meta.title };
         state.createMode = state.meta.mode;
         state.createOptions = state.meta.mode === 'comparative' ? options().map(o => o.name) : ['', ''];
@@ -987,7 +1111,7 @@
       }
       case 'follow-next': followNext(); break;
       case 'delete-session':
-        if (await confirmDialog({ title: 'Delete this session for everyone?', body: 'All items, scores and results are erased from the server. Download the PDF, PowerPoint or CSV first if you want a copy. This cannot be undone.', confirm: 'Delete session', danger: true })) {
+        if (await confirmDialog({ title: 'Delete this session for everyone?', body: 'All items, scores and results are erased from the server. Download the PDF, PowerPoint or CSV first if you want a copy.' + (state.meta.class ? ' Your instructor keeps the team averages already shared with the class.' : '') + ' This cannot be undone.', confirm: 'Delete session', danger: true })) {
           const code = state.code;
           try { await Sync.deleteSession(); forgetRecent(code); lsSet(LS.current, null); state.view = 'home'; state.meta = null; render(); toast('Session deleted'); } catch (err) { fail(err); }
         }
@@ -1066,6 +1190,27 @@
 
   // timeAgo labels and presence stay fresh
   setInterval(() => { if (state.view === 'session' && phase() === 'lobby') render(); }, 30000);
+  // show the take-over offer once the lead has been gone long enough
+  let wasGone = false;
+  setInterval(() => { const g = state.view === 'session' && leadGone(); if (g !== wasGone) { wasGone = g; render(); } }, 5000);
+
+  const Teach = window.SOWTeach({ state, Sync, E, esc, icon, render, toast, fail, copy, confirmDialog, qrSvg, plotSvg, verdictBadge, lsGet, lsSet, timeAgo, csvCell: window.SOWReport._csvCell, SERIES, PHASE_LABELS });
+
+  // Class links: #class=CODE for teams, #teach=CODE.KEY for the instructor. True when handled.
+  async function openClassLink() {
+    const h = location.hash || '';
+    const t = h.match(/teach=([A-Za-z0-9]{6})\.([A-Za-z0-9]{20,64})/), c = h.match(/class=([A-Za-z0-9]{6})/i);
+    if (!t && !c) return false;
+    if (history.replaceState) history.replaceState(null, '', location.pathname);
+    try {
+      if (t) { await Teach.openClass(t[1].toUpperCase(), t[2]); return true; }
+      const code = c[1].toUpperCase(), meta = await Sync.getClass(code);
+      if (!meta) { toast('That class link is no longer active. Ask your instructor for a new one.', { error: true, ms: 7000 }); return false; }
+      state.pendingClass = { code, meta }; state.pendingJoin = null; state.followFrom = null;
+      state.homeTab = 'create'; state.view = 'home'; render();
+      return true;
+    } catch (e) { fail(e, 'Could not open the class'); return false; }
+  }
 
   // ================================================================ boot
   async function boot() {
@@ -1080,6 +1225,8 @@
       state.errorText = e.message;
       render(); return;
     }
+    setTimeout(() => Sync.sweep(), 4000);
+    if (await openClassLink()) return;
     const cur = lsGet(LS.current, null);
     if (cur && (!state.pendingJoin || state.pendingJoin === cur)) {
       state.pendingJoin = null;
@@ -1097,6 +1244,7 @@
 
   // An invite link opened in a tab that already has SO-WhaT loaded
   window.addEventListener('hashchange', () => {
+    if (/(class|teach)=/.test(location.hash) && state.view !== 'session' && state.view !== 'boot') { openClassLink(); return; }
     const m = (location.hash || '').match(/join=([A-Za-z0-9]{6})/i);
     if (!m || state.view === 'session' || state.view === 'boot') return;
     state.pendingJoin = m[1].toUpperCase(); state.homeTab = 'join'; state.view = 'home';

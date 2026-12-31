@@ -4,18 +4,31 @@
     ".write": false,
     "sessions": {
       "$code": {
-        ".write": "auth != null && !newData.exists() && data.child('meta/leadUid').val() === auth.uid",
+        ".write": "auth != null && !newData.exists() && (data.child('meta/leadUid').val() === auth.uid || data.child('meta/createdAt').val() < now - 7776000000)",
         ".validate": "$code.matches(/^[A-HJKMNP-Z2-9]{6}$/) && newData.hasChild('meta')",
 
         "meta": {
-          ".read": "auth != null",
+          ".read": "auth != null && (!data.exists() || data.child('createdAt').val() > now - 7776000000 || data.parent().child('members').child(auth.uid).exists())",
           ".write": "auth != null && ((!data.exists() && newData.child('leadUid').val() === auth.uid) || data.child('leadUid').val() === auth.uid)",
           ".validate": "newData.hasChildren(['title', 'mode', 'options', 'leadUid', 'leadName', 'phase', 'createdAt'])",
           "title": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120" },
           "question": { ".validate": "newData.isString() && newData.val().length <= 600" },
           "mode": { ".validate": "newData.isString() && newData.val().matches(/^(binary|comparative)$/) && (!data.exists() || newData.val() === data.val())" },
-          "leadUid": { ".validate": "newData.isString() && (!data.exists() || newData.val() === data.val())" },
-          "leadName": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40" },
+          "leadUid": {
+            ".write": "auth != null && data.exists() && newData.val() === auth.uid && data.parent().parent().child('members').child(auth.uid).exists() && !data.parent().parent().child('presence').child(data.val()).exists() && data.parent().parent().child('left').child(data.val()).isNumber() && data.parent().parent().child('left').child(data.val()).val() < now - 60000",
+            ".validate": "newData.isString() && (!data.exists() || newData.val() === data.val() || data.parent().parent().child('members').child(newData.val()).exists())"
+          },
+          "leadName": {
+            ".write": "auth != null && data.exists() && newData.parent().child('leadUid').val() === auth.uid && newData.val() === data.parent().parent().child('members').child(auth.uid).child('name').val()",
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40"
+          },
+          "class": {
+            ".validate": "newData.hasChildren(['code', 'name', 'team'])",
+            "code": { ".validate": "newData.isString() && ((data.exists() && newData.val() === data.val()) || (!data.parent().parent().exists() && root.child('classes').child(newData.val()).child('meta').exists()))" },
+            "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80" },
+            "team": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40" },
+            "$other": { ".validate": false }
+          },
           "phase": { ".validate": "newData.isString() && newData.val().matches(/^(lobby|identify|consolidate|score|results)$/)" },
           "createdAt": { ".validate": "newData.isNumber() && (!data.exists() || newData.val() === data.val())" },
           "updatedAt": { ".validate": "newData.isNumber()" },
@@ -41,7 +54,7 @@
           ".read": "auth != null && data.child(auth.uid).exists()",
           "$uid": {
             ".read": "auth != null && auth.uid === $uid",
-            ".write": "auth != null && (auth.uid === $uid || root.child('sessions').child($code).child('meta/leadUid').val() === auth.uid)",
+            ".write": "auth != null && (auth.uid === $uid || root.child('sessions').child($code).child('meta/leadUid').val() === auth.uid) && (data.exists() || !newData.exists() || root.child('sessions').child($code).child('meta/createdAt').val() > now - 7776000000)",
             ".validate": "newData.hasChildren(['name', 'joinedAt'])",
             "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40" },
             "joinedAt": { ".validate": "newData.isNumber()" },
@@ -58,6 +71,14 @@
           "$uid": {
             ".write": "auth != null && auth.uid === $uid",
             ".validate": "newData.isBoolean()"
+          }
+        },
+
+        "left": {
+          ".read": "auth != null && root.child('sessions').child($code).child('members').child(auth.uid).exists()",
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('sessions').child($code).child('members').child(auth.uid).exists()",
+            ".validate": "newData.val() === now"
           }
         },
 
@@ -91,6 +112,96 @@
         },
 
         "$other": { ".validate": false }
+      }
+    },
+
+    "classes": {
+      "$class": {
+        ".write": "auth != null && !newData.exists() && (root.child('classes').child($class).child('owners').child(auth.uid).exists() || root.child('classes').child($class).child('meta/createdAt').val() < now - 7776000000)",
+        ".validate": "$class.matches(/^[A-HJKMNP-Z2-9]{6}$/) && newData.hasChildren(['meta', 'owners'])",
+        "meta": {
+          ".read": "auth != null && (!data.exists() || data.child('createdAt').val() > now - 7776000000 || root.child('classes').child($class).child('owners').child(auth.uid).exists())",
+          ".write": "auth != null && !data.exists() && newData.parent().child('owners').child(auth.uid).exists()",
+          ".validate": "newData.hasChildren(['name', 'mode', 'createdAt']) && (newData.child('mode').val() === 'free' || newData.child('title').exists()) && (newData.child('mode').val() !== 'comparative' || newData.child('options').hasChildren(['o0', 'o1']))",
+          "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80" },
+          "mode": { ".validate": "newData.isString() && newData.val().matches(/^(free|binary|comparative)$/)" },
+          "title": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120" },
+          "question": { ".validate": "newData.isString() && newData.val().length <= 600" },
+          "options": { "$o": { ".validate": "$o.matches(/^o[0-9]$/) && newData.isString() && newData.val().length >= 1 && newData.val().length <= 80" } },
+          "createdAt": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        },
+        "owners": {
+          "$uid": {
+            ".read": "auth != null && auth.uid === $uid",
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "newData.isString() && newData.val() === newData.parent().parent().parent().parent().child('classKeys').child($class).val()"
+          }
+        },
+        "teams": {
+          ".read": "auth != null && root.child('classes').child($class).child('owners').child(auth.uid).exists()",
+          "$code": {
+            ".write": "auth != null && ((!newData.exists() && root.child('classes').child($class).child('owners').child(auth.uid).exists()) || (newData.exists() && root.child('classes').child($class).child('meta').exists() && root.child('sessions').child($code).child('meta/leadUid').val() === auth.uid && root.child('sessions').child($code).child('meta/class/code').val() === $class))",
+            ".validate": "newData.hasChildren(['team', 'title', 'phase', 'members', 'done', 'at'])",
+            "team": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40" },
+            "title": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120" },
+            "phase": { ".validate": "newData.isString() && newData.val().matches(/^(lobby|identify|consolidate|score|results)$/)" },
+            "members": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 20" },
+            "done": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 20" },
+            "at": { ".validate": "newData.isNumber()" },
+            "results": {
+              "$o": {
+                ".validate": "$o.matches(/^o[0-9]$/) && newData.hasChildren(['name', 'S', 'W', 'O', 'T', 'X', 'Y', 'sowt', 'NCV', 'recommendation', 'verdict'])",
+                "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80" },
+                "S": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3" }, "W": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3" }, "O": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3" }, "T": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3" },
+                "X": { ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 1" }, "Y": { ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 1" }, "sowt": { ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 1" }, "NCV": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1.001" }, "recommendation": { ".validate": "newData.isNumber() && newData.val() >= -1.001 && newData.val() <= 1.001" },
+                "verdict": { ".validate": "newData.isString() && newData.val().matches(/^[a-z-]{1,20}$/)" },
+                "$other": { ".validate": false }
+              }
+            },
+            "factors": {
+              "$f": {
+                ".validate": "newData.hasChildren(['o', 'c', 't', 'avg', 'sd'])",
+                "o": { ".validate": "newData.isString() && newData.val().matches(/^o[0-9]$/)" },
+                "c": { ".validate": "newData.isString() && newData.val().matches(/^[SWOT]$/)" },
+                "t": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 300" },
+                "avg": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3" }, "sd": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3" },
+                "$other": { ".validate": false }
+              }
+            },
+            "$other": { ".validate": false }
+          }
+        },
+        "$other": { ".validate": false }
+      }
+    },
+
+    "classKeys": {
+      "$class": {
+        ".write": "auth != null && ((!data.exists() && newData.exists() && !root.child('classes').child($class).exists()) || (data.exists() && !newData.exists() && !newData.parent().parent().child('classes').child($class).exists()))",
+        ".validate": "newData.isString() && newData.val().length >= 20 && newData.val().length <= 64"
+      }
+    },
+
+    "expiry": {
+      "$kind": {
+        ".validate": "$kind === 'sessions' || $kind === 'classes'",
+        "days": {
+          ".read": "auth != null",
+          "$bucket": {
+            ".write": "auth != null && ((!data.exists() && newData.exists()) || (!newData.exists() && !newData.parent().parent().child('codes').child($bucket).exists()))",
+            ".validate": "newData.isNumber() && $bucket === 'd' + newData.val() && newData.val() > 20000 && newData.val() * 86400000 < now + 86400000"
+          }
+        },
+        "codes": {
+          "$bucket": {
+            ".read": "auth != null && root.child('expiry').child($kind).child('days').child($bucket).val() * 86400000 < now - 7862400000",
+            "$code": {
+              ".write": "auth != null && (newData.exists() || (!newData.exists() && !newData.parent().parent().parent().parent().parent().child($kind).child($code).exists()))",
+              ".validate": "newData.val() === true && root.child($kind).child($code).child('meta/createdAt').val() >= root.child('expiry').child($kind).child('days').child($bucket).val() * 86400000 && root.child($kind).child($code).child('meta/createdAt').val() < (root.child('expiry').child($kind).child('days').child($bucket).val() + 1) * 86400000"
+            }
+          }
+        }
       }
     }
   }

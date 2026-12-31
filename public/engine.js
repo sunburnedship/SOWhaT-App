@@ -149,12 +149,43 @@
     return 'low consensus';
   }
 
+  // ------------------------------------------------------------ class statistics
+  // teams: [{ id, team, phase, results: { o0: {...}, o1: {...} }, factors: { id: {...} } }]
+  // key:   'o0'.. to compare every team on that option, or null to use each
+  //        team's own top-ranked option.
+  function topResult(results) {
+    return Object.keys(results || {}).sort().map(k => Object.assign({ key: k }, results[k]))
+      .sort((a, b) => b.recommendation - a.recommendation)[0] || null;
+  }
+  function classStats(teams, key) {
+    const rows = [], verdicts = {}, topChoices = {}, factors = [];
+    Object.keys(VERDICT_INFO).forEach(v => { verdicts[v] = 0; });
+    teams.forEach(t => {
+      const top = topResult(t.results);
+      const r = key ? (t.results || {})[key] && Object.assign({ key }, t.results[key]) : top;
+      if (!r) return;
+      rows.push({ team: t, r });
+      verdicts[r.verdict] = (verdicts[r.verdict] || 0) + 1;
+      topChoices[top.key] = (topChoices[top.key] || 0) + 1;
+      Object.keys(t.factors || {}).forEach(id => { const f = t.factors[id]; if (f.o === r.key) factors.push(Object.assign({ id, team: t.team }, f)); });
+    });
+    const col = k => rows.map(x => x.r[k]);
+    const recs = col('recommendation');
+    const out = {
+      n: rows.length, rows, verdicts, topChoices, mean: mean(recs), sd: sd(recs),
+      min: recs.length ? Math.min(...recs) : 0, max: recs.length ? Math.max(...recs) : 0, NCV: mean(col('NCV')),
+      factors: factors.sort((a, b) => b.avg - a.avg || a.sd - b.sd)
+    };
+    CATEGORIES.forEach(c => { out[c] = { mean: mean(col(c)), sd: sd(col(c)) }; });
+    return out;
+  }
+
   function signed(n, d) { return (n >= 0 ? '+' : '') + n.toFixed(d == null ? 3 : d); }
 
   root.SOWEngine = {
     CATEGORIES, CATEGORY_NAMES, CATEGORY_SINGULAR, CATEGORY_DESC, LIKERT,
     VERDICT_INFO, QUADRANT_LABELS,
-    calculate, ncvLevel, signed, mean, sd
+    calculate, classStats, topResult, ncvLevel, signed, mean, sd
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.SOWEngine;
 })(typeof window !== 'undefined' ? window : globalThis);
