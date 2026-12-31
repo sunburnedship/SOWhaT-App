@@ -19,6 +19,13 @@
           "phase": { ".validate": "newData.isString() && newData.val().matches(/^(lobby|identify|consolidate|score|results)$/)" },
           "createdAt": { ".validate": "newData.isNumber() && (!data.exists() || newData.val() === data.val())" },
           "updatedAt": { ".validate": "newData.isNumber()" },
+          "next": {
+            ".validate": "newData.hasChildren(['code', 'title', 'at'])",
+            "code": { ".validate": "newData.isString() && newData.val().matches(/^[A-HJKMNP-Z2-9]{6}$/) && newData.val() !== $code" },
+            "title": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120" },
+            "at": { ".validate": "newData.isNumber()" },
+            "$other": { ".validate": false }
+          },
           "options": {
             "$opt": {
               ".validate": "$opt.matches(/^[A-Za-z0-9_-]{1,24}$/) && newData.hasChildren(['name', 'order'])",

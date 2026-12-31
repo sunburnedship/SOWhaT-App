@@ -25,10 +25,11 @@
     createMode: 'binary',
     createOptions: ['', ''],
     pendingJoin: null,
+    followFrom: null,        // { code, title } while the lead sets up a follow-up analysis
     busy: false,
     // session
     code: null, meta: null, members: {}, presence: {}, items: [], scores: [],
-    activeOpt: null, editing: null, lastPhase: null,
+    activeOpt: null, editing: null, lastPhase: null, lastNext: null,
     sort: { key: 'avg', dir: -1 },
     errorText: ''
   };
@@ -284,6 +285,7 @@
             <button type="button" role="tab" aria-selected="${tab === 'create'}" data-act="tab" data-tab="create">Start a session</button>
             <button type="button" role="tab" aria-selected="${tab === 'join'}" data-act="tab" data-tab="join">Join a team</button>
           </div>
+          ${state.followFrom && tab === 'create' ? `<div class="follow-note">${icon('i-users')}<div><b>New analysis for your team</b><span>Everyone from “${esc(state.followFrom.title)}” gets a button to join it. <button type="button" class="link-btn" data-act="cancel-rerun">Cancel</button></span></div></div>` : ''}
           ${tab === 'create' ? createForm(name) : joinForm(name)}
         </div>
       </section>
@@ -584,11 +586,19 @@
   function viewResults() {
     const lead = isLead();
     const acts = `<button type="button" class="btn btn-secondary" data-act="pdf">${icon('i-download')} PDF</button>
+      <button type="button" class="btn btn-secondary" data-act="pptx">${icon('i-slides')} PowerPoint</button>
       <button type="button" class="btn btn-secondary" data-act="csv">${icon('i-table')} CSV</button>
+      ${lead && !state.meta.next ? `<button type="button" class="btn btn-primary" data-act="rerun">${icon('i-plus')} New analysis with this team</button>` : ''}
       ${lead ? `<button type="button" class="btn btn-ghost" data-act="to-score-back">${icon('i-arrow-left')} Reopen scoring</button>
                 <button type="button" class="btn btn-danger-ghost" data-act="delete-session">${icon('i-trash')} Delete session</button>` : ''}`;
     const ms = memberList();
-    let html = `<main class="page">${stepper()}
+    const nx = state.meta.next;
+    const nextCard = nx ? `<section class="next-card" role="status">
+        <span class="ico">${icon('i-arrow-right')}</span>
+        <div class="txt"><b>${lead ? 'You started a new analysis' : esc(state.meta.leadName) + ' started a new analysis'}</b><span>“${esc(nx.title)}” · code ${esc(nx.code)}</span></div>
+        <button type="button" class="btn btn-primary" data-act="follow-next">${lead ? 'Open it' : 'Join the new analysis'} ${icon('i-arrow-right')}</button>
+      </section>` : '';
+    let html = `<main class="page">${stepper()}${nextCard}
       ${guide('i-sparkle', 'Results', `${ms.length} people scored ${state.items.length} factors. Download a copy to keep: the lead can delete the session afterwards.`, acts)}`;
     if (isComp()) {
       const calcs = options().map(o => ({ option: o, calc: E.calculate(state.items, state.scores, o.id) }));
@@ -694,7 +704,7 @@
     state.code = code;
     state.view = 'session';
     state.meta = null; state.members = {}; state.presence = {}; state.items = []; state.scores = [];
-    state.editing = null; state.lastPhase = null;
+    state.editing = null; state.lastPhase = null; state.lastNext = null;
     lsSet(LS.current, code);
     if (history.replaceState) history.replaceState(null, '', location.pathname);
     Sync.watch({
@@ -705,6 +715,8 @@
         const ids = options().map(o => o.id);
         if (!ids.includes(state.activeOpt)) state.activeOpt = ids[0];
         if (prev && prev !== m.phase) onPhaseChange(prev, m.phase);
+        if (prev && m.next && !state.lastNext && m.leadUid !== Sync.uid) toast(`${m.leadName} started a new analysis. Tap “Join the new analysis” to follow.`, { ms: 6000 });
+        state.lastNext = m.next ? m.next.code : null;
         state.lastPhase = m.phase;
         rememberRecent(isLead() ? 'lead' : role);
         render();
@@ -777,7 +789,12 @@
     state.busy = true; render();
     try {
       const code = await Sync.createSession({ title, question, mode: state.createMode, options: opts, leadName: name });
-      state.busy = false; state.createOptions = ['', ''];
+      const from = state.followFrom;
+      state.busy = false; state.createOptions = ['', '']; state.followFrom = null;
+      if (from) {
+        try { await Sync.linkNext(from.code, { code, title }); }
+        catch (e) { fail(e, 'Your teammates could not be invited automatically. Share the new code instead'); }
+      }
       await enterSession(code, 'lead');
     } catch (e) { state.busy = false; render(); fail(e, 'Could not create the session'); }
   }
@@ -896,7 +913,7 @@
       case 'theme': setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); break;
       case 'go-home': if (state.view === 'session') leave(); else { state.view = 'home'; render(); } break;
       case 'retry': location.reload(); break;
-      case 'tab': state.homeTab = t.dataset.tab; state.pendingJoin = null; render(); break;
+      case 'tab': state.homeTab = t.dataset.tab; state.pendingJoin = null; if (t.dataset.tab !== 'create') state.followFrom = null; render(); break;
       case 'mode': state.createMode = t.dataset.mode; render(); break;
       case 'opt-add': captureOptions(); state.createOptions.push(''); render(); setTimeout(() => { const l = document.querySelectorAll('[data-opt]'); l[l.length - 1].focus(); }); break;
       case 'opt-remove': captureOptions(); state.createOptions.splice(+t.dataset.i, 1); render(); break;
@@ -947,8 +964,30 @@
       }
       case 'pdf': window.SOWReport.pdf(reportData()).catch(err => fail(err, 'PDF failed')); break;
       case 'csv': window.SOWReport.csv(reportData()); break;
+      case 'pptx': {
+        if (t.dataset.busy) break;
+        t.dataset.busy = '1'; const label = t.innerHTML; t.innerHTML = `${icon('i-slides')} Building…`;
+        window.SOWReport.pptx(reportData()).catch(err => fail(err, 'PowerPoint failed')).finally(() => { delete t.dataset.busy; t.innerHTML = label; });
+        break;
+      }
+      case 'rerun': {
+        state.followFrom = { code: state.code, title: state.meta.title };
+        state.createMode = state.meta.mode;
+        state.createOptions = state.meta.mode === 'comparative' ? options().map(o => o.name) : ['', ''];
+        await Sync.leave();
+        lsSet(LS.current, null);
+        state.view = 'home'; state.homeTab = 'create'; state.pendingJoin = null; state.meta = null; state.code = null;
+        render(); window.scrollTo({ top: 0 });
+        break;
+      }
+      case 'cancel-rerun': {
+        const back = state.followFrom; state.followFrom = null;
+        if (back) await resume(back.code); else render();
+        break;
+      }
+      case 'follow-next': followNext(); break;
       case 'delete-session':
-        if (await confirmDialog({ title: 'Delete this session for everyone?', body: 'All items, scores and results are erased from the server. Download the PDF or CSV first if you want a copy. This cannot be undone.', confirm: 'Delete session', danger: true })) {
+        if (await confirmDialog({ title: 'Delete this session for everyone?', body: 'All items, scores and results are erased from the server. Download the PDF, PowerPoint or CSV first if you want a copy. This cannot be undone.', confirm: 'Delete session', danger: true })) {
           const code = state.code;
           try { await Sync.deleteSession(); forgetRecent(code); lsSet(LS.current, null); state.view = 'home'; state.meta = null; render(); toast('Session deleted'); } catch (err) { fail(err); }
         }
@@ -1001,6 +1040,22 @@
       }
     }
   });
+
+  async function followNext() {
+    const nx = state.meta && state.meta.next;
+    if (!nx) return;
+    const name = (me() && me().name) || lsGet(LS.name, '');
+    await Sync.leave();
+    lsSet(LS.current, null);
+    try {
+      const meta = await Sync.resume(nx.code);   // already in it (the lead, or a second tap)
+      if (!meta) await Sync.joinSession(nx.code, name);
+      await enterSession(nx.code, meta && meta.leadUid === Sync.uid ? 'lead' : 'member');
+    } catch (e) {
+      fail(e, 'Could not join the new analysis');
+      state.view = 'home'; state.homeTab = 'join'; state.pendingJoin = nx.code; render();
+    }
+  }
 
   function reportData() {
     return {

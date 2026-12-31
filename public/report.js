@@ -1,5 +1,5 @@
 /* =====================================================================
-   SO-WhaT — PDF and CSV exports
+   SO-WhaT — PDF, PowerPoint and CSV exports
    =====================================================================
    Both are built in the browser from data already on screen, so they work
    even after the lead deletes the session from the server.
@@ -172,6 +172,177 @@
     return c.toDataURL('image/png');
   }
 
+  // ---------------------------------------------------------------- PowerPoint
+  // The library is ~450 KB, so it loads only when someone asks for a deck.
+  let pptxLoading = null;
+  function loadPptx() {
+    if (root.PptxGenJS) return Promise.resolve(root.PptxGenJS);
+    if (!pptxLoading) pptxLoading = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'vendor/pptxgen.bundle.js';
+      s.onload = () => root.PptxGenJS ? resolve(root.PptxGenJS) : reject(new Error('The PowerPoint library did not load.'));
+      s.onerror = () => { pptxLoading = null; reject(new Error('Could not load the PowerPoint library. Check your connection and try again.')); };
+      document.head.appendChild(s);
+    });
+    return pptxLoading;
+  }
+  const hex = rgb => rgb.map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+  const CAT_HEX = { S: hex(CAT_RGB.S), W: hex(CAT_RGB.W), O: hex(CAT_RGB.O), T: hex(CAT_RGB.T) };
+  const TONE_HEX = { yes: '047857', no: 'BE123C', maybe: '475569' };
+
+  // Builds the deck; returns the PptxGenJS object (pptx() saves it).
+  async function buildDeck(d) {
+    const PptxGenJS = await loadPptx();
+    const deck = new PptxGenJS();
+    deck.layout = 'LAYOUT_WIDE'; // 13.33 x 7.5 in
+    deck.title = d.meta.title; deck.subject = 'SO-WhaT analysis'; deck.company = 'SO-WhaT';
+    const FONT = 'Arial', W = 13.33, M = 0.6;
+    const calcs = calcsFor(d);
+    const ranked = calcs.slice().sort((a, b) => b.calc.recommendation - a.calc.recommendation);
+    const date = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+    const T = (o) => Object.assign({ fontFace: FONT, color: hex(INK), margin: 0 }, o);
+
+    deck.defineSlideMaster({
+      title: 'SOW',
+      background: { color: 'FFFFFF' },
+      objects: [
+        { rect: { x: 0, y: 0, w: W, h: 0.12, fill: { color: hex(BRAND) } } },
+        { text: { text: 'SO-WhaT  ·  ' + d.meta.title.slice(0, 80), options: { x: M, y: 7.05, w: 9, h: 0.3, fontFace: FONT, fontSize: 9, color: hex(INK3) } } },
+        { text: { text: 'Session ' + d.code + '  ·  ' + date, options: { x: W - M - 4, y: 7.05, w: 4, h: 0.3, fontFace: FONT, fontSize: 9, color: hex(INK3), align: 'right' } } }
+      ],
+      slideNumber: { x: W / 2 - 0.25, y: 7.05, w: 0.5, h: 0.3, fontFace: FONT, fontSize: 9, color: hex(INK3), align: 'center' }
+    });
+    const slide = () => deck.addSlide({ masterName: 'SOW' });
+    const heading = (sl, text, sub) => {
+      sl.addText(text, T({ x: M, y: 0.45, w: W - 2 * M, h: 0.6, fontSize: 26, bold: true }));
+      if (sub) sl.addText(sub, T({ x: M, y: 1.05, w: W - 2 * M, h: 0.4, fontSize: 13, color: hex(INK2) }));
+    };
+
+    // 1. Title
+    {
+      const sl = deck.addSlide();
+      sl.background = { color: hex(BRAND) };
+      sl.addText('SO-WhaT ANALYSIS', T({ x: M + 0.2, y: 1.4, w: 8, h: 0.4, fontSize: 14, bold: true, color: 'C7D2FE', charSpacing: 4 }));
+      sl.addText(d.meta.title, T({ x: M + 0.2, y: 1.9, w: W - 2 * M - 0.4, h: 1.6, fontSize: 40, bold: true, color: 'FFFFFF', valign: 'top', fit: 'shrink' }));
+      if (d.meta.question) sl.addText(d.meta.question, T({ x: M + 0.2, y: 3.6, w: W - 2 * M - 0.4, h: 1, fontSize: 18, color: 'E0E7FF', valign: 'top', fit: 'shrink' }));
+      const v = E.VERDICT_INFO[ranked[0].calc.verdict];
+      sl.addText(d.isComp ? `Top option: ${ranked[0].option.name} (${v.label}, ${E.signed(ranked[0].calc.recommendation)})` : `${v.headline} (${E.signed(ranked[0].calc.recommendation)})`,
+        T({ x: M + 0.2, y: 4.9, w: W - 2 * M - 0.4, h: 0.6, fontSize: 18, bold: true, color: hex(BRAND), fill: { color: 'FFFFFF' }, margin: [4, 12, 4, 12], rectRadius: 0.1, shape: deck.ShapeType.roundRect }));
+      sl.addText(`${d.members.length} participants  ·  ${d.isComp ? d.options.length + ' options compared' : 'Go / no-go decision'}  ·  ${d.items.length} factors  ·  ${date}`,
+        T({ x: M + 0.2, y: 6.2, w: W - 2 * M - 0.4, h: 0.4, fontSize: 13, color: 'C7D2FE' }));
+    }
+
+    // 2. Ranking (comparative)
+    if (d.isComp) {
+      const sl = slide();
+      heading(sl, 'Ranking of options', 'Ranked by the team recommendation score, from −1 (strong no) to +1 (strong yes).');
+      const hdr = ['#', 'Option', 'Score', 'Verdict', 'SOWT', 'NCV', 'Quadrant'].map(t => ({ text: t, options: { bold: true, color: 'FFFFFF', fill: { color: hex(BRAND) } } }));
+      const rows = ranked.map((c, i) => [String(i + 1), c.option.name, E.signed(c.calc.recommendation), E.VERDICT_INFO[c.calc.verdict].label, E.signed(c.calc.sowt), c.calc.NCV.toFixed(3), c.calc.subQuadrant]
+        .map((t, j) => ({ text: t, options: { bold: i === 0 && j < 3, fill: { color: i === 0 ? 'EEF0FF' : (i % 2 ? 'F7F8FC' : 'FFFFFF') } } })));
+      sl.addTable([hdr].concat(rows), { x: M, y: 1.65, w: 7.2, colW: [0.4, 2.3, 0.9, 1.3, 0.8, 0.7, 0.8], fontFace: FONT, fontSize: 12, color: hex(INK), border: { type: 'solid', pt: 0.5, color: 'E4E7EF' }, rowH: 0.42, autoPage: false });
+      sl.addImage({ data: plotPng(calcs, 900), x: W - M - 4.9, y: 1.6, w: 4.9, h: 4.9 });
+      sl.addText('Each arrow is one option. Longer arrows mean stronger team agreement.', T({ x: W - M - 4.9, y: 6.55, w: 4.9, h: 0.35, fontSize: 10, color: hex(INK3), align: 'center' }));
+    }
+
+    calcs.forEach(({ option, calc: c }) => {
+      const suffix = d.isComp ? ' · ' + option.name : '';
+      const v = E.VERDICT_INFO[c.verdict];
+      // Summary
+      {
+        const sl = slide();
+        heading(sl, 'Team recommendation' + suffix);
+        sl.addText([
+          { text: v.headline, options: { fontSize: 24, bold: true, breakLine: true } },
+          { text: v.desc, options: { fontSize: 13 } }
+        ], T({ x: M, y: 1.3, w: 7.3, h: 1.7, color: 'FFFFFF', fill: { color: TONE_HEX[v.tone] || TONE_HEX.maybe }, margin: [10, 16, 10, 16], valign: 'middle', shape: deck.ShapeType.roundRect, rectRadius: 0.12 }));
+        const kpis = [
+          ['Recommendation', E.signed(c.recommendation), v.label],
+          ['SOWT index', E.signed(c.sowt), '((S+O) − (W+T)) / 6'],
+          ['Consensus (NCV)', c.NCV.toFixed(3), E.ncvLevel(c.NCV).replace(/^./, ch => ch.toUpperCase())],
+          ['Quadrant', c.subQuadrant, 'X = O − T, Y = S − W']
+        ];
+        kpis.forEach((k, i) => {
+          const x = M + (i % 2) * 3.7, y = 3.25 + Math.floor(i / 2) * 1.75;
+          sl.addShape(deck.ShapeType.roundRect, { x, y, w: 3.55, h: 1.6, fill: { color: 'F7F8FC' }, line: { color: 'E4E7EF', width: 0.75 }, rectRadius: 0.1 });
+          sl.addText(k[0].toUpperCase(), T({ x: x + 0.25, y: y + 0.18, w: 3.1, h: 0.3, fontSize: 10, bold: true, color: hex(INK3), charSpacing: 1 }));
+          sl.addText(k[1], T({ x: x + 0.25, y: y + 0.5, w: 3.1, h: 0.6, fontSize: 28, bold: true, color: i === 0 ? (c.recommendation >= 0 ? '047857' : 'BE123C') : hex(INK) }));
+          sl.addText(k[2], T({ x: x + 0.25, y: y + 1.12, w: 3.1, h: 0.3, fontSize: 11, color: hex(INK2) }));
+        });
+        sl.addImage({ data: plotPng([{ option, calc: c }], 900), x: W - M - 4.6, y: 1.3, w: 4.6, h: 4.6 });
+        sl.addText('0.75 × vector (' + E.signed(c.vectorScore) + ') + 0.25 × SOWT (' + E.signed(c.sowt) + ') = ' + E.signed(c.recommendation),
+          T({ x: W - M - 4.6, y: 6.05, w: 4.6, h: 0.4, fontSize: 11, color: hex(INK2), fontFace: 'Courier New', align: 'center' }));
+      }
+      // Category averages: a native, editable chart
+      {
+        const sl = slide();
+        heading(sl, 'Category averages' + suffix, 'Mean importance of the factors in each category, on a scale of 0 to 3.');
+        sl.addChart(deck.ChartType.bar, [{ name: 'Average', labels: E.CATEGORIES.map(k => E.CATEGORY_NAMES[k]), values: E.CATEGORIES.map(k => +c[k].toFixed(2)) }], {
+          x: M, y: 1.6, w: 7.6, h: 5.1, barDir: 'bar', chartColors: E.CATEGORIES.map(k => CAT_HEX[k]), valAxisMinVal: 0, valAxisMaxVal: 3, valAxisMajorUnit: 1,
+          catAxisOrientation: 'maxMin', showValue: true, dataLabelFormatCode: '0.00', dataLabelFontSize: 14, dataLabelFontFace: FONT,
+          catAxisLabelFontSize: 14, catAxisLabelFontFace: FONT, valAxisLabelFontSize: 11, valGridLine: { color: 'E4E7EF', size: 0.5 }, barGapWidthPct: 60
+        });
+        const math = [
+          'SOWT = ((S+O) − (W+T)) / 6 = ' + E.signed(c.sowt),
+          'X = O − T = ' + E.signed(c.Xraw, 2) + '    Y = S − W = ' + E.signed(c.Yraw, 2),
+          'NCV = √(X² + Y²) / √18 = ' + c.NCV.toFixed(3),
+          'Quadrant ' + c.subQuadrant + ', direction factor ' + E.signed(c.directionalFactor, 1),
+          'Recommendation = 0.75 × ' + E.signed(c.vectorScore) + ' + 0.25 × ' + E.signed(c.sowt) + ' = ' + E.signed(c.recommendation)
+        ];
+        sl.addShape(deck.ShapeType.roundRect, { x: 8.6, y: 1.7, w: W - M - 8.6, h: 4.9, fill: { color: 'F7F8FC' }, line: { color: 'E4E7EF', width: 0.75 }, rectRadius: 0.1 });
+        sl.addText('The math', T({ x: 8.85, y: 1.9, w: 3.6, h: 0.4, fontSize: 15, bold: true }));
+        sl.addText(math.map(t => ({ text: t, options: { breakLine: true } })), T({ x: 8.85, y: 2.4, w: W - M - 9.1, h: 4, fontSize: 12, color: hex(INK2), valign: 'top', paraSpaceAfter: 10 }));
+      }
+      // Where the team disagreed
+      const disputed = c.itemDetails.filter(x => x.n > 1 && x.spread >= 1).sort((a, b) => b.spread - a.spread).slice(0, 6);
+      if (disputed.length) {
+        const sl = slide();
+        heading(sl, 'Where the team disagreed' + suffix, 'Factors with the widest spread of scores. Worth discussing before you decide.');
+        const hdr = ['Type', 'Factor', 'Mean', 'Spread', 'Range'].map(t => ({ text: t, options: { bold: true, color: hex(INK2), fill: { color: 'EEF0FF' } } }));
+        sl.addTable([hdr].concat(disputed.map(r => [
+          { text: E.CATEGORY_NAMES[r.category], options: { color: CAT_HEX[r.category], bold: true } }, r.text, r.avg.toFixed(2), r.spread.toFixed(2), r.min + '–' + r.max])),
+          { x: M, y: 1.65, w: W - 2 * M, colW: [1.7, 7.33, 1.0, 1.0, 1.1], fontFace: FONT, fontSize: 13, color: hex(INK), border: { type: 'solid', pt: 0.5, color: 'E4E7EF' }, rowH: 0.5, valign: 'middle', autoPage: false });
+      }
+      // Every factor, 11 rows a slide
+      const rows = c.itemDetails.slice().sort((a, b) => E.CATEGORIES.indexOf(a.category) - E.CATEGORIES.indexOf(b.category) || b.avg - a.avg);
+      const PER = 11, pages = Math.max(1, Math.ceil(rows.length / PER));
+      for (let p = 0; p < pages; p++) {
+        const sl = slide();
+        heading(sl, 'Every factor' + suffix + (pages > 1 ? ` (${p + 1} of ${pages})` : ''), 'Mean importance 0 to 3. Spread is the standard deviation: higher means less agreement.');
+        const chunk = rows.slice(p * PER, (p + 1) * PER);
+        if (!chunk.length) { sl.addText('No scored factors.', T({ x: M, y: 1.8, w: 6, h: 0.5, fontSize: 14, color: hex(INK3) })); continue; }
+        const hdr = ['Type', 'Factor', 'Mean', 'Spread', 'Range'].map(t => ({ text: t, options: { bold: true, color: 'FFFFFF', fill: { color: hex(BRAND) } } }));
+        sl.addTable([hdr].concat(chunk.map((r, i) => [
+          { text: E.CATEGORY_NAMES[r.category], options: { color: CAT_HEX[r.category], bold: true } }, r.text, r.avg.toFixed(2), r.spread.toFixed(2), r.min + '–' + r.max]
+          .map(cell => typeof cell === 'string' ? { text: cell, options: { fill: { color: i % 2 ? 'F7F8FC' : 'FFFFFF' } } } : Object.assign(cell, { options: Object.assign(cell.options, { fill: { color: i % 2 ? 'F7F8FC' : 'FFFFFF' } }) })))),
+          { x: M, y: 1.6, w: W - 2 * M, colW: [1.7, 7.33, 1.0, 1.0, 1.1], fontFace: FONT, fontSize: 12, color: hex(INK), border: { type: 'solid', pt: 0.5, color: 'E4E7EF' }, rowH: 0.42, valign: 'middle', autoPage: false });
+      }
+    });
+
+    // Team and method
+    {
+      const sl = slide();
+      heading(sl, 'Team and method');
+      sl.addText('Participants', T({ x: M, y: 1.4, w: 5.5, h: 0.4, fontSize: 15, bold: true }));
+      sl.addText(d.members.map(m => ({ text: m.name + (m.uid === d.meta.leadUid ? ' (lead)' : ''), options: { bullet: true, breakLine: true } })),
+        T({ x: M, y: 1.9, w: 5.5, h: 4.6, fontSize: 14, color: hex(INK2), valign: 'top', paraSpaceAfter: 4 }));
+      sl.addText('How SO-WhaT works', T({ x: 6.8, y: 1.4, w: 5.9, h: 0.4, fontSize: 15, bold: true }));
+      sl.addText([
+        'Identify: each person lists strengths, weaknesses, opportunities and threats on their own.',
+        'Consolidate: the lead merges duplicates into one shared list.',
+        'Score: everyone rates each factor from 0 (not relevant) to 3 (major), without seeing others’ scores.',
+        'Decide: category averages give the SOWT index and a consensus vector, combined into one recommendation.'
+      ].map(t => ({ text: t, options: { bullet: { type: 'number' }, breakLine: true } })), T({ x: 6.8, y: 1.9, w: 5.9, h: 3.4, fontSize: 13, color: hex(INK2), valign: 'top', paraSpaceAfter: 8 }));
+      sl.addText('Method: Solanki, Kennedy & Shirke, “The SO-WhaT Analytical Analysis for Virtual Decision Teams” (ASEE 2022).',
+        T({ x: 6.8, y: 5.6, w: 5.9, h: 0.8, fontSize: 11, color: hex(INK3), italic: true, valign: 'top' }));
+    }
+    return deck;
+  }
+
+  async function pptx(d) {
+    const deck = await buildDeck(d);
+    await deck.writeFile({ fileName: fileBase(d) + '.pptx' });
+  }
+
   // ---------------------------------------------------------------- CSV
   function csvCell(v) {
     let s = v == null ? '' : String(v);
@@ -214,5 +385,5 @@
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 
-  root.SOWReport = { pdf, csv, _csvCell: csvCell };
+  root.SOWReport = { pdf, pptx, csv, _csvCell: csvCell };
 })(typeof window !== 'undefined' ? window : globalThis);

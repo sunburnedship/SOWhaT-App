@@ -14,7 +14,7 @@ The app is plain HTML, CSS and JavaScript with **no build step**. It runs on **F
 | Identify | Each person adds strengths, weaknesses, opportunities and threats, then presses "I'm done". | **Your own list only.** Not even the lead sees other lists yet. |
 | Consolidate | The lead deletes duplicates, rewords and adds items (with undo). | Everyone sees the combined list. Only the lead edits it. |
 | Score | Each person rates every item 0 (N/A) to 3 (High) and submits. Keys `0` to `3` score and move on. | **Your own scores only.** |
-| Results | Verdict, recommendation score, consensus (NCV), SOWT index, quadrant, plot, category averages and a table of every factor with its spread. PDF and CSV export. | Everyone sees all scores. |
+| Results | Verdict, recommendation score, consensus (NCV), SOWT index, quadrant, plot, category averages and a table of every factor with its spread. PDF, PowerPoint and CSV export. The lead can start a new analysis with the same team; teammates get a one-tap button to join it. | Everyone sees all scores. |
 
 Comparative sessions (2 to 10 options) repeat Identify and Score per option and rank the options at the end. The lead can move on before everyone is finished (a dialog names who is missing), go back a phase, remove a member, and delete the session when done.
 
@@ -29,7 +29,7 @@ The "who can see what" column is enforced by the database rules, not just hidden
 | `public/app.js` | Screens and interaction |
 | `public/engine.js` | The SO-WhaT math (pure functions, tested in Node) |
 | `public/sync.js` | Everything that talks to Firebase |
-| `public/report.js` | PDF and CSV exports |
+| `public/report.js` | PDF, PowerPoint (PptxGenJS, loaded on demand) and CSV exports |
 | `public/firebase-config.js` | Public Firebase web config (**the only file to edit to connect**) |
 | `database.rules.json` | Realtime Database security rules |
 | `firebase.json`, `.firebaserc` | Firebase Hosting and project settings |
@@ -85,7 +85,7 @@ When the page is opened at `127.0.0.1:5000` or `localhost:5000` (what `npm run s
 ## Privacy and data
 
 - No email, password or real identity is collected. People type a display name.
-- Data lives in the Firebase project's Realtime Database until the lead deletes the session from the Results screen. Download the PDF or CSV first to keep a copy.
+- Data lives in the Firebase project's Realtime Database until the lead deletes the session from the Results screen. Download the PDF, PowerPoint or CSV first to keep a copy.
 - To wipe everything, delete the `sessions` node in **Realtime Database → Data**.
 
 ## Free plan limits

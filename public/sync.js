@@ -274,6 +274,8 @@
   const updateMe = fields => S.fb.update(ref('members', S.uid), fields);
   const setPhase = phase => S.fb.update(ref('meta'), { phase, updatedAt: now() });
   const removeMember = async uid => { await S.fb.remove(ref('members', uid)); };
+  // Point a finished session at the team's next one, so teammates can follow with one tap.
+  const linkNext = (fromCode, next) => S.fb.update(S.fb.ref(S.db, 'sessions/' + fromCode + '/meta'), { next: { code: next.code, title: next.title, at: now() }, updatedAt: now() });
   async function deleteSession() {
     const code = S.code;
     unwatch();
@@ -286,7 +288,7 @@
 
   root.SOWSync = {
     init, onStatus, getMeta, createSession, joinSession, resume, watch, unwatch, leave,
-    addItem, updateItem, deleteItem, restoreItem, setScore, updateMe, setPhase, removeMember, deleteSession,
+    addItem, updateItem, deleteItem, restoreItem, setScore, updateMe, setPhase, removeMember, deleteSession, linkNext,
     cleanCode, validCode,
     get uid() { return S.uid; },
     get code() { return S.code; },
