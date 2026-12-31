@@ -131,6 +131,12 @@ await test('Results: all scores readable by members, and locked', async () => {
   await assertFails(get(ref(eve, S('scores'))));
   await assertFails(set(ref(amy, S('scores/amy/i1')), 0));
 });
+await test('Results are final: scoring cannot be reopened, even by the lead', async () => {
+  for (const p of ['score', 'consolidate', 'identify', 'lobby']) await assertFails(update(ref(lead, S('meta')), { phase: p }));
+  await assertFails(remove(ref(lead, S('meta'))));
+  await assertFails(remove(ref(lead, S('meta/phase'))));
+  await assertSucceeds(update(ref(lead, S('meta')), { updatedAt: NOW + 1 }));
+});
 await test('the lead can remove a member; members cannot remove others', async () => {
   await assertFails(remove(ref(amy, S('members/bob'))));
   await assertSucceeds(remove(ref(lead, S('members/bob'))));

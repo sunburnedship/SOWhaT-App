@@ -650,8 +650,7 @@
       <button type="button" class="btn btn-secondary" data-act="pptx">${icon('i-slides')} PowerPoint</button>
       <button type="button" class="btn btn-secondary" data-act="csv">${icon('i-table')} CSV</button>
       ${lead && !state.meta.next ? `<button type="button" class="btn btn-primary" data-act="rerun">${icon('i-plus')} New analysis with this team</button>` : ''}
-      ${lead ? `<button type="button" class="btn btn-ghost" data-act="to-score-back">${icon('i-arrow-left')} Reopen scoring</button>
-                <button type="button" class="btn btn-danger-ghost" data-act="delete-session">${icon('i-trash')} Delete session</button>` : ''}`;
+      ${lead ? `<button type="button" class="btn btn-danger-ghost" data-act="delete-session">${icon('i-trash')} Delete session</button>` : ''}`;
     const ms = memberList();
     const nx = state.meta.next;
     const nextCard = nx ? `<section class="next-card" role="status">
@@ -998,13 +997,12 @@
       if (!(await confirmDialog({ title: 'Lock the list and start scoring?', body: empty.length ? 'Some categories are empty. You can still go ahead:' : 'The list will be locked so everyone scores the same items.', list: empty, confirm: 'Start scoring' }))) return;
     } else if (next === 'results') {
       const waiting = ms.filter(m => !submittedAll(m));
-      if (waiting.length && !(await confirmDialog({ title: 'Reveal results without everyone?', body: 'These people have not submitted. Their saved scores are counted; unscored items are skipped.', list: waiting.map(m => m.name), confirm: 'Reveal results' }))) return;
+      if (!(await confirmDialog(waiting.length
+        ? { title: 'Reveal results without everyone?', body: 'These people have not submitted. Their saved scores are counted; unscored items are skipped. Scores can’t be changed once results are shown.', list: waiting.map(m => m.name), confirm: 'Reveal results' }
+        : { title: 'Reveal results?', body: 'Everyone has submitted. Scores can’t be changed once results are shown.', confirm: 'Reveal results' }))) return;
     } else if (next === 'identify-back') {
       if (!(await confirmDialog({ title: 'Go back to Identify?', body: 'Everyone will be able to add to their own lists again. Your consolidation edits are kept.', confirm: 'Go back' }))) return;
       next = 'identify';
-    } else if (next === 'score-back') {
-      if (!(await confirmDialog({ title: 'Reopen scoring?', body: 'Results will be hidden again and everyone can change their scores.', confirm: 'Reopen scoring' }))) return;
-      next = 'score';
     }
     try { await Sync.setPhase(next); } catch (e) { fail(e); }
   }
@@ -1065,7 +1063,6 @@
       case 'to-identify': goPhase('identify-back'); break;
       case 'to-score': goPhase('score'); break;
       case 'to-results': goPhase('results'); break;
-      case 'to-score-back': goPhase('score-back'); break;
       case 'score': setScore(t.dataset.id, +t.dataset.v, t); break;
       case 'submit': {
         const opt = state.activeOpt;
