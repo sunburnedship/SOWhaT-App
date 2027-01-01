@@ -218,6 +218,8 @@ try {
   await lead.page.click('[data-act=submit]');
   await lead.page.waitForFunction(() => /3 of 3 finished/.test(document.body.innerText));
   await shot(lead, '10-score-lead-all-in');
+  // record every recommendation Amy's page ever shows: it must go straight to the team's result
+  await amy.page.evaluate(() => { window.__seen = []; new MutationObserver(() => { const v = document.querySelector('.kpis .kpi .val'); const t = v && v.textContent.trim(); if (t && window.__seen.at(-1) !== t) window.__seen.push(t); }).observe(document.querySelector('#app'), { childList: true, subtree: true }); });
   await lead.page.click('[data-act=to-results]');
   await lead.page.waitForSelector('.modal >> text=Everyone has submitted');
   await lead.page.waitForTimeout(300);
@@ -241,6 +243,8 @@ try {
   const want = E.calculate(items, scores, 'main');
   const shown = (await amy.page.textContent('.kpis .kpi .val')).trim();
   assert(shown === E.signed(want.recommendation), `recommendation shown ${shown}, expected ${E.signed(want.recommendation)}`);
+  const seen = await amy.page.evaluate(() => window.__seen);
+  assert(seen.length === 1 && seen[0] === shown, 'no result from partial scores is shown first, saw ' + seen.join(', '));
   ok(`results match the engine (${shown}, ${E.VERDICT_INFO[want.verdict].label}, Q${want.subQuadrant})`);
   await shot(lead, '11-results-light');
   await shot(amy, '12-results-dark');
