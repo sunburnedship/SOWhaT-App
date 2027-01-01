@@ -218,6 +218,8 @@ try {
   await lead.page.click('[data-act=submit]');
   await lead.page.waitForFunction(() => /3 of 3 finished/.test(document.body.innerText));
   await shot(lead, '10-score-lead-all-in');
+  // record every recommendation Amy's page ever shows: it must go straight to the team's result
+  await amy.page.evaluate(() => { window.__seen = []; new MutationObserver(() => { const v = document.querySelector('.kpis .kpi .val'); const t = v && v.textContent.trim(); if (t && window.__seen.at(-1) !== t) window.__seen.push(t); }).observe(document.querySelector('#app'), { childList: true, subtree: true }); });
   await lead.page.click('[data-act=to-results]');
   await lead.page.waitForSelector('.modal >> text=Everyone has submitted');
   await lead.page.waitForTimeout(300);
@@ -241,6 +243,8 @@ try {
   const want = E.calculate(items, scores, 'main');
   const shown = (await amy.page.textContent('.kpis .kpi .val')).trim();
   assert(shown === E.signed(want.recommendation), `recommendation shown ${shown}, expected ${E.signed(want.recommendation)}`);
+  const seen = await amy.page.evaluate(() => window.__seen);
+  assert(seen.length === 1 && seen[0] === shown, 'no result from partial scores is shown first, saw ' + seen.join(', '));
   ok(`results match the engine (${shown}, ${E.VERDICT_INFO[want.verdict].label}, Q${want.subQuadrant})`);
   await shot(lead, '11-results-light');
   await shot(amy, '12-results-dark');
@@ -302,6 +306,12 @@ try {
   await phaseIs(lead, 'Consolidate');
   await lead.page.click('[data-act=to-score]');
   await lead.page.click('.modal [data-r="1"]');
+  // many options must not widen the page on a phone
+  await phaseIs(amy, 'Score');
+  await amy.page.setViewportSize({ width: 360, height: 800 });
+  const wide = await amy.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  assert(wide <= 0, 'comparing options fits a phone, overflow ' + wide);
+  await amy.page.setViewportSize({ width: 1360, height: 900 });
   const mplan = { Phoenix: [3, 1, 3, 1], Denver: [1, 3, 1, 3], Austin: [2, 2, 2, 2] };
   for (const p of [lead, amy]) {
     await phaseIs(p, 'Score');

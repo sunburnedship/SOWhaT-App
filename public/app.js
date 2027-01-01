@@ -645,6 +645,8 @@
 
   // ================================================================ results
   function viewResults() {
+    // until everyone's scores arrive this browser only has its own: never show a result built from those
+    if (state.scoresScope !== 'all') return `<main class="page">${stepper()}<div class="center-screen" role="status"><div><div class="spinner"></div><p class="muted" style="margin-top:14px">Adding up the team’s scores…</p></div></div></main>`;
     const lead = isLead();
     const acts = `<button type="button" class="btn btn-secondary" data-act="pdf">${icon('i-download')} PDF</button>
       <button type="button" class="btn btn-secondary" data-act="pptx">${icon('i-slides')} PowerPoint</button>
