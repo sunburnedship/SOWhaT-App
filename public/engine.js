@@ -15,7 +15,8 @@
      direction       Q I = +1, Q III = -1, Q II / IV = +/-0.4 by SOWT sign
      recommendation  0.75 * NCV * direction + 0.25 * SOWT
 
-   The numbers match the Supabase version of the app exactly; the MBA test
+   The numbers match the Supabase version of the app, except that exact ties
+   are no longer lost to floating-point rounding. The MBA test
    session (HMN9A3) is the regression check in tests/engine.test.js.
    ===================================================================== */
 
@@ -106,9 +107,12 @@
     const O = counts.O ? sums.O / counts.O : 0;
     const T = counts.T ? sums.T / counts.T : 0;
 
-    const sowt = ((S + O) - (W + T)) / 6;
-    const Xraw = O - T;
-    const Yraw = S - W;
+    // Averages of thirds and the like can miss an exact tie by 1e-17, which would
+    // flip the quadrant and its direction factor. Treat that as the tie it is.
+    const tie = x => (Math.abs(x) < 1e-9 ? 0 : x);
+    const sowt = tie(((S + O) - (W + T)) / 6);
+    const Xraw = tie(O - T);
+    const Yraw = tie(S - W);
     const X = Xraw / 3;
     const Y = Yraw / 3;
     const NCV = Math.sqrt(Xraw * Xraw + Yraw * Yraw) / Math.sqrt(18);
@@ -180,12 +184,37 @@
     return out;
   }
 
+  /**
+   * Each person's own S, W, O, T averages and overall score (R), per option.
+   * No names or ids, and sorted by value so the order says nothing about who
+   * is who. One row covers all options, so options can be compared in pairs.
+   * A category a person skipped is left out, and so is their overall score.
+   */
+  function personRows(items, scores, optionIds) {
+    const r4 = n => Math.round(n * 1e4) / 1e4, by = {};
+    scores.forEach(s => (by[s.uid] = by[s.uid] || []).push(s));
+    return Object.values(by).map(mine => {
+      const row = {};
+      optionIds.forEach((id, i) => {
+        const c = calculate(items, mine, id), out = {};
+        const has = list => new Set(list.map(x => x.category));
+        const all = has(items.filter(x => x.optionId === id)), got = has(c.itemDetails);
+        if (!got.size) return;
+        got.forEach(k => { out[k] = r4(c[k]); });
+        if (got.size === all.size) out.R = r4(c.recommendation);
+        row['o' + i] = out;
+      });
+      return row;
+    }).filter(r => Object.keys(r).length)
+      .map(r => [JSON.stringify(r), r]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(x => x[1]);
+  }
+
   function signed(n, d) { return (n >= 0 ? '+' : '') + n.toFixed(d == null ? 3 : d); }
 
   root.SOWEngine = {
     CATEGORIES, CATEGORY_NAMES, CATEGORY_SINGULAR, CATEGORY_DESC, LIKERT,
     VERDICT_INFO, QUADRANT_LABELS,
-    calculate, classStats, topResult, ncvLevel, signed, mean, sd
+    calculate, classStats, personRows, topResult, ncvLevel, signed, mean, sd
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.SOWEngine;
 })(typeof window !== 'undefined' ? window : globalThis);

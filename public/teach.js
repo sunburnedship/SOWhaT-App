@@ -3,8 +3,9 @@
    =====================================================================
    A class is a code teams start from, plus a private instructor link.
    Each team's lead posts progress and, once results are revealed, the
-   team's averages. Individual scores never reach this page, so nobody
-   has a reason to score for the instructor.
+   team's averages plus one unnamed row per person (category averages
+   only) for the statistics spreadsheet. Who gave which score never
+   reaches this page, so nobody has a reason to score for the instructor.
    ===================================================================== */
 
 window.SOWTeach = function (app) {
@@ -40,7 +41,7 @@ window.SOWTeach = function (app) {
     const mb = (id, t, s) => `<button type="button" aria-pressed="${m === id}" data-teach="mode" data-mode="${id}"><strong>${t}</strong><span>${s}</span></button>`;
     return `<main class="page slim">
       <div class="section-title"><h2>Instructor view</h2></div>
-      <p class="muted" style="margin:-6px 0 20px">Give every team one link, follow their progress, and see statistics across teams. You see each team’s averages after its results are revealed, never anyone’s individual scores.</p>
+      <p class="muted" style="margin:-6px 0 20px">Give every team one link, follow their progress, and see statistics across teams. After a team reveals its results you see its averages, and can download statistics with one unnamed row per person. You never see who gave which score.</p>
       ${list.length ? `<div class="recent" style="margin:0 0 24px"><h3>Your classes on this device</h3><div class="recent-list">${list.map(c => `
         <button type="button" class="recent-item" data-teach="open" data-code="${esc(c.code)}"><span class="code-chip">${esc(c.code)}</span>
         <span class="meta"><span class="t">${esc(c.name)}</span><span class="s">${esc(timeAgo(c.at))}</span></span></button>`).join('')}</div></div>` : ''}
@@ -100,7 +101,8 @@ window.SOWTeach = function (app) {
     return `<main class="page">
       <section class="guide"><span class="ico">${icon('i-users')}</span><div class="txt"><h2>${esc(meta.name)}</h2>
         <p>${free ? 'Each team picks its own decision.' : esc(meta.title)} · deleted automatically 90 days after it was created</p></div>
-        <div class="acts"><button type="button" class="btn btn-secondary" data-teach="csv" ${st.n ? '' : 'disabled'}>${icon('i-table')} CSV</button>
+        <div class="acts"><button type="button" class="btn btn-secondary" data-teach="xlsx" ${st.n ? '' : 'disabled'}>${icon('i-table')} Statistics spreadsheet</button>
+          <button type="button" class="btn btn-secondary" data-teach="csv" ${st.n ? '' : 'disabled'}>CSV</button>
           <button type="button" class="btn btn-secondary" data-teach="copy-key">${icon('i-lock')} Copy my private link</button>
           <button type="button" class="btn btn-ghost" data-act="teach">${icon('i-arrow-left')} All classes</button>
           <button type="button" class="btn btn-danger-ghost" data-teach="delete">${icon('i-trash')} Delete class</button></div></section>
@@ -152,8 +154,15 @@ window.SOWTeach = function (app) {
     teamList().forEach(t => Object.values(t.factors || {}).forEach(f => { const n = t.results[f.o].name; rows.push([t.team, n === 'Main' ? '' : n, E.CATEGORY_NAMES[f.c], f.t, f.avg, f.sd]); }));
     // numbers go in as they are; only text needs the formula guard
     const text = '\uFEFF' + rows.map(r => r.map(v => typeof v === 'number' ? v : csvCell(v)).join(',')).join('\r\n');
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
-    const a = document.createElement('a'); a.href = url; a.download = 'SOWhaT_class_' + T.cls.code + '.csv';
+    save([text], 'text/csv;charset=utf-8', 'SOWhaT_class_' + T.cls.code + '.csv');
+  }
+  function xlsx() {
+    const X = window.SOWXlsx;
+    save([X.make(X.classSheets({ code: T.cls.code, meta: T.cls.meta, teams: teamList() }))], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'SOWhaT_statistics_' + T.cls.code + '.xlsx');
+  }
+  function save(parts, type, name) {
+    const url = URL.createObjectURL(new Blob(parts, { type }));
+    const a = document.createElement('a'); a.href = url; a.download = name;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 
@@ -168,6 +177,7 @@ window.SOWTeach = function (app) {
       case 'open': { const c = saved().find(x => x.code === t.dataset.code); if (c) openClass(c.code, c.key).catch(fail); break; }
       case 'opt': T.opt = t.dataset.opt; render(); break;
       case 'csv': csv(); break;
+      case 'xlsx': xlsx(); break;
       case 'copy-team': copy(teamLink(), 'Team link copied'); break;
       case 'copy-key': copy(privateLink(), 'Private link copied. Keep it to yourself: anyone with it can see and delete this class.'); break;
       case 'remove': {
@@ -176,7 +186,7 @@ window.SOWTeach = function (app) {
         break;
       }
       case 'delete':
-        if (await confirmDialog({ title: 'Delete this class?', body: 'The team list and statistics are erased. Each team keeps its own session. Download the CSV first if you want a copy.', confirm: 'Delete class', danger: true })) {
+        if (await confirmDialog({ title: 'Delete this class?', body: 'The team list and statistics are erased. Each team keeps its own session. Download the spreadsheet first if you want a copy.', confirm: 'Delete class', danger: true })) {
           const code = T.cls.code;
           try { if (T.unsub) T.unsub(); T.unsub = null; await Sync.deleteClass(code, T.cls.meta.createdAt); lsSet(KEY, saved().filter(c => c.code !== code)); open(); toast('Class deleted'); } catch (err) { fail(err); }
         }

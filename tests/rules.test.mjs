@@ -215,6 +215,20 @@ await test('the instructor cannot read a team’s members, items or individual s
   await admin(d => update(ref(d, `sessions/${TS}`), { 'meta/phase': 'results', 'scores/lead/i1': 3 }));
   for (const p of ['members', 'items', 'scores', 'scores/lead']) await assertFails(get(ref(teach, `sessions/${TS}/${p}`)));
 });
+await test('person rows are accepted only from teams that were told, and only without names', async () => {
+  const r = { name: 'Main', S: 2, W: 1, O: 2, T: 1, X: 0.3, Y: 0.3, sowt: 0.3, NCV: 0.3, recommendation: 0.3, verdict: 'yes-lean' };
+  const post = people => set(ref(lead, `classes/${C}/teams/${TS}`), team({ phase: 'results', results: { o0: r }, people }));
+  const row = { o0: { S: 2, W: 1, O: 2, T: 1, R: 0.3 } };
+  await assertFails(post({ p0: row }));                                              // started before the notice
+  await assertFails(update(ref(lead, `sessions/${TS}/meta/class`), { stats: true })); // cannot be switched on later
+  await admin(d => set(ref(d, `sessions/${TS}/meta/class/stats`), true));
+  await assertSucceeds(post({ p0: row, p19: row }));
+  await assertFails(post({ p20: row }));
+  await assertFails(post({ lead: row }));
+  await assertFails(post({ p0: { o0: { ...row.o0, name: 'Amy' } } }));
+  await assertFails(post({ p0: { o0: { ...row.o0, S: 4 } } }));
+  await assertFails(post({ p0: { o5: row.o0 } }));
+});
 await test('only the instructor can delete a live class', async () => {
   const del = d => update(ref(d), { ['classes/' + C]: null, ['classKeys/' + C]: null });
   await assertFails(del(eve));

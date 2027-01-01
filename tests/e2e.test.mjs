@@ -447,6 +447,10 @@ try {
   assert(avg === wantAvg, `class average ${avg}, expected ${wantAvg}`);
   const [kDl] = await Promise.all([prof.page.waitForEvent('download'), prof.page.click('[data-teach=csv]')]);
   assert(readFileSync(await kDl.path(), 'utf8').includes('Team 2'), 'class CSV');
+  const [xDl] = await Promise.all([prof.page.waitForEvent('download'), prof.page.click('[data-teach=xlsx]')]);
+  const xText = readFileSync(await xDl.path()).toString('utf8');
+  assert(xDl.suggestedFilename().endsWith('.xlsx') && xText.startsWith('PK') && /Strengths SE/.test(xText) && />P003</.test(xText) && !/>P004</.test(xText), 'statistics spreadsheet has the 3 people who scored');
+  assert(!/Lena|Max|Tia|Omar/.test(xText), 'no member names in the spreadsheet');
   const posted = JSON.stringify(await admin('GET', 'classes'));
   assert(!/Lena|Max|Tia|Omar/.test(posted), 'no member names reach the class');
   await shot(prof, '24-instructor-stats');

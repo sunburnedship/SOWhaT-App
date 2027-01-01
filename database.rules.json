@@ -27,6 +27,7 @@
             "code": { ".validate": "newData.isString() && ((data.exists() && newData.val() === data.val()) || (!data.parent().parent().exists() && root.child('classes').child(newData.val()).child('meta').exists()))" },
             "name": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80" },
             "team": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40" },
+            "stats": { ".validate": "newData.val() === true && (data.exists() || !data.parent().parent().exists())" },
             "$other": { ".validate": false }
           },
           "phase": { ".validate": "newData.isString() && newData.val().matches(/^(lobby|identify|consolidate|score|results)$/) && (data.val() !== 'results' || newData.val() === 'results')" },
@@ -157,6 +158,17 @@
                 "X": { ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 1" }, "Y": { ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 1" }, "sowt": { ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 1" }, "NCV": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1.001" }, "recommendation": { ".validate": "newData.isNumber() && newData.val() >= -1.001 && newData.val() <= 1.001" },
                 "verdict": { ".validate": "newData.isString() && newData.val().matches(/^[a-z-]{1,20}$/)" },
                 "$other": { ".validate": false }
+              }
+            },
+            "people": {
+              ".validate": "root.child('sessions').child($code).child('meta/class/stats').val() === true",
+              "$p": {
+                ".validate": "$p.matches(/^p(1?[0-9])$/)",
+                "$o": {
+                  ".validate": "$o.matches(/^o[0-9]$/) && newData.parent().parent().parent().child('results').child($o).exists()",
+                  "S": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3" }, "W": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3" }, "O": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3" }, "T": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3" }, "R": { ".validate": "newData.isNumber() && newData.val() >= -1.001 && newData.val() <= 1.001" },
+                  "$other": { ".validate": false }
+                }
               }
             },
             "factors": {

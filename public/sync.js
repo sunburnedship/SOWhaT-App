@@ -19,7 +19,7 @@
                           createdAt, editedAt }
    scores/{uid}/{item}  0..3
 
-   meta/class           { code, name, team } when the session belongs to a class
+   meta/class           { code, name, team, stats } when the session belongs to a class
 
    Classes (optional instructor view)
    classes/{CODE}/meta          { name, mode, title, question, options, createdAt }

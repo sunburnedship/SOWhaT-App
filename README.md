@@ -96,7 +96,7 @@ The lead can pass the role to any member from the lobby, the progress panel or t
 
 ## Instructor view (optional)
 
-**Open the instructor view** on the home page creates a class. Teams start from the class link or QR code (one person per team) and work as usual. Each team's lead's browser posts progress and, after results are revealed, category averages and factor averages to `classes/{CODE}/teams`. Individual scores are never copied there, and the rules do not let an instructor read them, so independent scoring is not influenced by who is watching. Teams cannot see each other.
+**Open the instructor view** on the home page creates a class. Teams start from the class link or QR code (one person per team) and work as usual. Each team's lead's browser posts progress and, after results are revealed, category averages and factor averages to `classes/{CODE}/teams`. It also posts one unnamed row per person with their category averages and overall score, which **Statistics spreadsheet** turns into n, mean, SD and SE per team and option plus participant sheets for MANOVA and t-tests. Names and the score a person gave to a factor are never copied there, and the rules do not let an instructor read them, so independent scoring is not influenced by who is watching. Teams cannot see each other.
 
 The instructor's access is the private link (**Copy my private link**). Anyone holding it can see and delete the class, and it cannot be recovered if lost.
 
