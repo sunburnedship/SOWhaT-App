@@ -219,11 +219,18 @@ try {
   await lead.page.waitForFunction(() => /3 of 3 finished/.test(document.body.innerText));
   await shot(lead, '10-score-lead-all-in');
   await lead.page.click('[data-act=to-results]');
+  await lead.page.waitForSelector('.modal >> text=Everyone has submitted');
+  await lead.page.waitForTimeout(300);
+  await shot(lead, '10b-reveal-dialog');
+  await lead.page.click('.modal [data-r="1"]');
   for (const p of [lead, amy, bob]) await phaseIs(p, 'Results');
   ok('all three submit and the lead reveals results');
 
   // ---------------------------------------------------------------- results
   await amy.page.waitForSelector('.verdict');
+  await lead.page.waitForSelector('.verdict');
+  assert(!/reopen|change my scores/i.test(await lead.page.innerText('body')), 'no way to change scores after results');
+  await shot(lead, '11b-results-lead');
   // Expected numbers from the engine, using the same scores
   const rows = await lead.page.evaluate(() => [...document.querySelectorAll('.tbl tbody tr')].length);
   assert(rows === 8, 'factor table has 8 rows');
@@ -311,6 +318,7 @@ try {
     }
   }
   await lead.page.click('[data-act=to-results]');
+  await lead.page.click('.modal [data-r="1"]');
   await phaseIs(amy, 'Results');
   const top = (await amy.page.textContent('.tbl tr.win td:nth-child(2)')).trim();
   assert(top === 'Phoenix', 'Phoenix ranks first, got ' + top);
@@ -419,7 +427,7 @@ try {
     assert(await prof.page.locator('.tbl').count() === (boss === m1 ? 0 : 2), 'no results shown before the reveal');
     await boss.page.waitForTimeout(500);
     await boss.page.click('[data-act=to-results]');
-    if (!others.length || await boss.page.locator('.modal [data-r="1"]').count()) await boss.page.click('.modal [data-r="1"]');
+    await boss.page.click('.modal [data-r="1"]');
     await phaseIs(boss, 'Results');
     await prof.page.waitForSelector('.tbl >> text=' + (boss === m1 ? 'Team 1' : 'Team 2'));
   }

@@ -9,7 +9,7 @@
 
         "meta": {
           ".read": "auth != null && (!data.exists() || data.child('createdAt').val() > now - 7776000000 || data.parent().child('members').child(auth.uid).exists())",
-          ".write": "auth != null && ((!data.exists() && newData.child('leadUid').val() === auth.uid) || data.child('leadUid').val() === auth.uid)",
+          ".write": "auth != null && ((!data.exists() && newData.child('leadUid').val() === auth.uid) || (newData.exists() && data.child('leadUid').val() === auth.uid))",
           ".validate": "newData.hasChildren(['title', 'mode', 'options', 'leadUid', 'leadName', 'phase', 'createdAt'])",
           "title": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120" },
           "question": { ".validate": "newData.isString() && newData.val().length <= 600" },
@@ -29,7 +29,7 @@
             "team": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40" },
             "$other": { ".validate": false }
           },
-          "phase": { ".validate": "newData.isString() && newData.val().matches(/^(lobby|identify|consolidate|score|results)$/)" },
+          "phase": { ".validate": "newData.isString() && newData.val().matches(/^(lobby|identify|consolidate|score|results)$/) && (data.val() !== 'results' || newData.val() === 'results')" },
           "createdAt": { ".validate": "newData.isNumber() && (!data.exists() || newData.val() === data.val())" },
           "updatedAt": { ".validate": "newData.isNumber()" },
           "next": {
