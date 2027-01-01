@@ -123,4 +123,28 @@ test('class statistics compare teams on one option or on their top choice', () =
   assert.strictEqual(E.classStats([], 'o0').n, 0);
 });
 
+test('person rows carry category averages and overall, without ids, and skip gaps', () => {
+  const items = ['S', 'S', 'W', 'O', 'T'].map((c, i) => ({ id: 'i' + i, optionId: 'main', category: c }));
+  const give = (uid, v) => v.map((s, i) => ({ itemId: 'i' + i, uid, score: s })).filter(x => x.score != null);
+  const rows = E.personRows(items, [...give('zoe', [3, 2, 1, 3, 1]), ...give('abe', [1, 1, 2, null, 3])], ['main']);
+  assert(!/zoe|abe/.test(JSON.stringify(rows)));
+  assert.deepStrictEqual(rows[0].o0, { S: 1, W: 2, T: 3 });           // no O score, so no overall
+  assert.strictEqual(rows[1].o0.S, 2.5);
+  assert(close(rows[1].o0.R, E.calculate(items, give('zoe', [3, 2, 1, 3, 1]), 'main').recommendation, 1e-4));
+});
+
+test('an exact tie is not lost to rounding', () => {
+  // O (3 factors) and T (2 factors) both average 4/3, so X is exactly 0 and this is Quadrant I
+  const items = [], scores = [], put = (c, rows) => rows.forEach((v, i) => { items.push({ id: c + i, optionId: 'm', category: c }); v.forEach((s, u) => scores.push({ itemId: c + i, uid: 'u' + u, score: s })); });
+  put('O', [[2, 1, 1], [3, 2, 1], [1, 1, 0]]); put('T', [[3, 2, 0], [1, 1, 1]]); put('S', [[2, 2, 2]]); put('W', [[1, 1, 1]]);
+  const r = E.calculate(items, scores, 'm');
+  assert.strictEqual(r.X, 0); assert.strictEqual(r.quadrant, 'I'); assert.strictEqual(r.directionalFactor, 1);
+});
+
+test('describe uses the sample standard deviation and standard error', () => {
+  const X = require('../public/xlsx.js'), d = X.describe([1, 2, 3, 4, null, undefined]);
+  assert.strictEqual(d.n, 4); assert(close(d.mean, 2.5)); assert(close(d.sd, 1.2909944487, 1e-9)); assert(close(d.se, 0.6454972244, 1e-9));
+  assert.deepStrictEqual(X.describe([2]), { n: 1, mean: 2, sd: null, se: null });
+});
+
 console.log(`\n${passed} engine tests passed`);

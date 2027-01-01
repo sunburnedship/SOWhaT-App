@@ -329,7 +329,7 @@
       <p class="teach-link">Running a class or workshop with several teams? <button type="button" class="link-btn" data-act="teach">Open the instructor view</button></p>
       <footer class="site-foot">
         <p><b>SO-WhaT</b> is an independent tool for structured team decision analysis, for classrooms and teams.</p>
-        <p>No accounts or passwords. You only type a display name, and your team's work is shared only with people who have your session code. If you start from a class link, your instructor also sees your team's averages. Data is deleted after 90 days.</p>
+        <p>No accounts or passwords. You only type a display name, and your team's work is shared only with people who have your session code. If you start from a class link, your instructor also sees your team's averages and each person's category averages without names. Data is deleted after 90 days.</p>
         <p><a href="about.html">About and privacy</a></p>
       </footer>
     </main>`;
@@ -339,7 +339,7 @@
     const c = state.pendingClass;
     return `<div class="follow-note">${icon('i-users')}<div><b>${esc(c.meta.name)}</b>
       <span>One person per team starts here. Teammates then join with the code or QR you get next.</span>
-      <span>Your instructor will see your team’s progress, factors and average scores. They never see anyone’s individual scores.
+      <span>Your instructor will see your team’s progress, factors and average scores. For statistics, they also get each person’s category averages without names. They never see who gave which score.
       <button type="button" class="link-btn" data-act="drop-class">Not part of this class</button></span></div></div>`;
   }
 
@@ -521,7 +521,7 @@
             <button type="button" class="btn btn-secondary" data-act="invite">${icon('i-qr')} Show QR for the room</button>
           </div>
           <div class="link">${esc(inviteLink(state.code))}</div>
-          ${state.meta.class ? `<p class="class-line">${icon('i-info')}<span>${esc(state.meta.class.team)} in <b>${esc(state.meta.class.name)}</b>. The instructor sees this team’s progress, factors and average scores, never anyone’s individual scores.</span></p>` : ''}
+          ${state.meta.class ? `<p class="class-line">${icon('i-info')}<span>${esc(state.meta.class.team)} in <b>${esc(state.meta.class.name)}</b>. The instructor sees this team’s progress, factors and average scores, plus each person’s category averages without names. They never see who gave which score.</span></p>` : ''}
         </div>
         <div class="card">
           <div class="card-head"><div><div class="card-title">Who’s here</div><div class="card-sub">${ms.length} of ${MAX_MEMBERS} places taken</div></div><span class="badge brand">${icon('i-users')} ${ms.length}</span></div>
@@ -843,7 +843,8 @@
     }, 250);
   }
 
-  // ---- class sessions: the lead's browser posts progress and averages, never raw scores
+  // ---- class sessions: the lead's browser posts progress, averages and unnamed per-person
+  // category averages (for statistics), never names or the score given to a factor
   let lastPublished = null, publishTimer = null;
   function classPayload() {
     const p = phase(), ms = memberList(), cls = state.meta.class;
@@ -854,6 +855,8 @@
     if (p !== 'results') return d;
     if (state.scoresScope !== 'all' || !state.items.length) return null; // not loaded yet
     d.results = {}; d.factors = {};
+    // only teams that were told so when they started share unnamed per-person rows
+    if (cls.stats) { d.people = {}; E.personRows(state.items, state.scores, options().map(o => o.id)).slice(0, 20).forEach((r, i) => { d.people['p' + i] = r; }); }
     const r4 = n => Math.round(n * 1e4) / 1e4;
     options().forEach((o, i) => {
       const c = E.calculate(state.items, state.scores, o.id), out = { name: o.name, verdict: c.verdict };
@@ -893,7 +896,7 @@
     lsSet(LS.name, name);
     state.busy = true; render();
     try {
-      const code = await Sync.createSession({ title, question, mode, options: opts, leadName: name, cls: cls ? { code: cls.code, name: cls.meta.name, team } : null });
+      const code = await Sync.createSession({ title, question, mode, options: opts, leadName: name, cls: cls ? { code: cls.code, name: cls.meta.name, team, stats: true } : null });
       const from = state.followFrom;
       state.busy = false; state.createOptions = ['', '']; state.followFrom = null; state.pendingClass = null;
       if (from) {
@@ -1110,7 +1113,7 @@
       }
       case 'follow-next': followNext(); break;
       case 'delete-session':
-        if (await confirmDialog({ title: 'Delete this session for everyone?', body: 'All items, scores and results are erased from the server. Download the PDF, PowerPoint or CSV first if you want a copy.' + (state.meta.class ? ' Your instructor keeps the team averages already shared with the class.' : '') + ' This cannot be undone.', confirm: 'Delete session', danger: true })) {
+        if (await confirmDialog({ title: 'Delete this session for everyone?', body: 'All items, scores and results are erased from the server. Download the PDF, PowerPoint or CSV first if you want a copy.' + (state.meta.class ? ' Your instructor keeps the team statistics already shared with the class.' : '') + ' This cannot be undone.', confirm: 'Delete session', danger: true })) {
           const code = state.code;
           try { await Sync.deleteSession(); forgetRecent(code); lsSet(LS.current, null); state.view = 'home'; state.meta = null; render(); toast('Session deleted'); } catch (err) { fail(err); }
         }
