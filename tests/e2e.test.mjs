@@ -302,6 +302,12 @@ try {
   await phaseIs(lead, 'Consolidate');
   await lead.page.click('[data-act=to-score]');
   await lead.page.click('.modal [data-r="1"]');
+  // many options must not widen the page on a phone
+  await phaseIs(amy, 'Score');
+  await amy.page.setViewportSize({ width: 360, height: 800 });
+  const wide = await amy.page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  assert(wide <= 0, 'comparing options fits a phone, overflow ' + wide);
+  await amy.page.setViewportSize({ width: 1360, height: 900 });
   const mplan = { Phoenix: [3, 1, 3, 1], Denver: [1, 3, 1, 3], Austin: [2, 2, 2, 2] };
   for (const p of [lead, amy]) {
     await phaseIs(p, 'Score');

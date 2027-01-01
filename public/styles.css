@@ -306,6 +306,8 @@ svg.qr { stroke: none; display: block; }
 .state-dot.done { background: var(--brand); }
 
 /* ------------------------------------------------------------- option tabs */
+/* long option lists scroll inside their own row instead of widening the page on phones */
+.work > * { min-width: 0; }
 .opt-tabs { display: flex; gap: 6px; margin-bottom: 16px; overflow-x: auto; padding-bottom: 2px; }
 .opt-tab { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); font-weight: 600; font-size: 14px; color: var(--text-2); cursor: pointer; white-space: nowrap; }
 .opt-tab:hover { border-color: var(--border-strong); color: var(--text); }
@@ -548,6 +550,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
   .seg { grid-template-columns: repeat(4, 1fr); }
   .it .acts { opacity: 1; }
   .dock .progress { display: none; }
+  .dock .txt { white-space: normal; line-height: 1.3; }
   .gauge-axis { font-size: 9.5px; }
 }
 @media print {
